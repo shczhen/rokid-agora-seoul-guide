@@ -927,3 +927,55 @@ test('Seoul guide starts and stops from the glasses client without a Studio pipe
   await voice.stop();
   assert.equal(stopped, true);
 });
+
+test('Gemini Live sends the guide and both transcripts through the multimodal agent', async (t) => {
+  const apiKey = 'gemini-private-test-key';
+  const logs = [];
+  let join;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (new URL(url).pathname.endsWith('/join')) {
+      join = JSON.parse(options.body);
+      return Response.json({ agent_id: 'test-gemini-agent', message: apiKey });
+    }
+    return Response.json({});
+  });
+  const options = {
+    ...credentials,
+    profile: 'gemini-live',
+    pipelineId: 'unused-studio-pipeline',
+    enableRtm: true,
+    log: (event, fields) => logs.push({ event, ...fields }),
+  };
+  assert.throws(() => createAgoraAgentFactory(options), /GEMINI_API_KEY/);
+  const createAgent = createAgoraAgentFactory({
+    ...options,
+    geminiApiKey: apiKey,
+    geminiModel: 'models/gemini-3.8-live',
+  });
+  const agent = createAgent({
+    sessionId: 'gemini-guide',
+    channel: 'guide-channel',
+    uid: 'glasses',
+    botUid: 'guide',
+    maxDurationSeconds: 60,
+  });
+  await agent.start();
+  await agent.stop();
+  assert.equal(join.preset, undefined);
+  assert.equal(join.pipeline_id, undefined);
+  const { mllm, asr, llm, tts, advanced_features, parameters } = join.properties;
+  assert.deepEqual([asr, llm, tts], [undefined, undefined, undefined]);
+  assert.equal(mllm.enable, true);
+  assert.equal(mllm.vendor, 'gemini');
+  assert.equal(mllm.api_key, apiKey);
+  assert.equal(mllm.params.model, 'models/gemini-3.8-live');
+  assert.equal(mllm.greeting_message, seoulGuideGreeting);
+  assert.equal(mllm.params.instructions, seoulGuideInstructions);
+  assert.equal(mllm.params.transcribe_user, true);
+  assert.equal(mllm.params.transcribe_agent, true);
+  assert.deepEqual(mllm.input_modalities, ['audio', 'text']);
+  assert.deepEqual(mllm.output_modalities, ['audio']);
+  assert.equal(advanced_features.enable_rtm, true);
+  assert.equal(parameters.data_channel, 'rtm');
+  assert.ok(!JSON.stringify(logs).includes(apiKey));
+});

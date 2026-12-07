@@ -10,10 +10,8 @@ const certificate = process.env.AGORA_APP_CERTIFICATE;
 const area = process.env.AGORA_AREA || 'AP';
 const profile =
   process.env.AGORA_AGENT_PROFILE || (process.env.AGORA_PIPELINE_ID ? 'pipeline' : 'seoul-guide');
-if (!['seoul-guide', 'pipeline'].includes(profile))
-  throw new Error('Set AGORA_AGENT_PROFILE to seoul-guide or pipeline.');
-const seoulGuide = profile === 'seoul-guide';
-const captionBrowser = seoulGuide
+const guideCaptions = profile === 'seoul-guide' || profile === 'gemini-live';
+const captionBrowser = guideCaptions
   ? (await import('./caption-browser.js')).createCaptionBrowser({
       executablePath: process.env.CAPTION_CHROME_PATH,
     })
@@ -26,9 +24,11 @@ const createAgent = createAgoraAgentFactory({
   appId,
   certificate,
   pipelineId: process.env.AGORA_PIPELINE_ID,
-  seoulGuide,
+  profile,
+  geminiApiKey: process.env.GEMINI_API_KEY,
+  geminiModel: process.env.GEMINI_LIVE_MODEL,
   area,
-  enableRtm: seoulGuide,
+  enableRtm: guideCaptions,
   enableInterruption: true,
   asrLanguage: process.env.AGORA_ASR_LANGUAGE || undefined,
   log,
@@ -64,6 +64,7 @@ server.listen(Number(process.env.PORT || 8787), process.env.HOST || '127.0.0.1',
     host: process.env.HOST || '127.0.0.1',
     port: Number(process.env.PORT || 8787),
     area,
+    profile,
     pipelineId: process.env.AGORA_PIPELINE_ID,
   });
 });

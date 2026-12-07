@@ -31,6 +31,15 @@ You need Node.js 22+, Google Chrome on the backend computer, and an Agora Global
 4. In `examples/agent/configuration.local.js`, set `backendURL` to the backend’s reachable address, including port `8787`. Put the same demo token after `Bearer ` in `authorization()`. Keep the App Certificate on the backend. Treat a configured AIX as private because it contains the demo token.
 5. Run `npm run example:server` and leave it running.
 
+### Use Gemini Live for the guide
+
+Set `AGORA_AGENT_PROFILE=gemini-live` and `GEMINI_API_KEY` in `examples/server/.env`.
+Use a Gemini Developer API key from [Google AI Studio](https://aistudio.google.com/apikey).
+The backend uses the Agora SDK’s default Gemini Live model. To select a model available to your Google project, set `GEMINI_LIVE_MODEL`.
+Restart the backend and start a new call. The guide uses the same prompt and greeting and requests transcripts for both speakers.
+The [Agora Gemini Live adapter](https://docs.agora.io/en/conversational-ai/models/mllm/gemini) documents audio and text input. In a local test, the photo relay acknowledged an uploaded sign, but Gemini could not read the number on it.
+Set `AGORA_AGENT_PROFILE=seoul-guide` to switch back.
+
 ## Sync and try it
 
 1. Run `npm run example:pack`. The script prepares the glasses SDK and builds `seoul-guide.aix` with Rokid’s AIX CLI. To choose an output path, run `npm run example:pack -- /path/to/seoul-guide.aix`.

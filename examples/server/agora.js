@@ -1,4 +1,4 @@
-import { AgentPresets, AgoraClient, Area } from 'agora-agents';
+import { AgentPresets, AgoraClient, Area, GeminiLive } from 'agora-agents';
 import agoraToken from 'agora-token';
 import { isAgoraUid } from '../../src/agora.js';
 import { historySnapshot } from '../../src/transcripts.js';
@@ -7,19 +7,26 @@ import { seoulGuideGreeting, seoulGuideInstructions } from './seoul-guide-prompt
 
 const { ConvoAITokenBuilder } = agoraToken;
 
-/** Configure the official server SDK. A saved AI Studio pipeline supplies ASR/LLM/TTS. */
+/** Configure the cloud agent used by each voice session. */
 export function createAgoraAgentFactory({
   appId,
   certificate,
   pipelineId,
   seoulGuide = false,
+  profile = seoulGuide ? 'seoul-guide' : 'pipeline',
+  geminiApiKey,
+  geminiModel,
   area = 'AP',
   enableRtm = false,
   enableInterruption,
   asrLanguage,
   log = () => {},
 }) {
-  if ((!seoulGuide && !pipelineId) || !['AP', 'CN', 'US', 'EU'].includes(area))
+  if (!['seoul-guide', 'pipeline', 'gemini-live'].includes(profile))
+    throw new TypeError('Set AGORA_AGENT_PROFILE to seoul-guide, pipeline or gemini-live.');
+  if (profile === 'gemini-live' && !geminiApiKey?.trim())
+    throw new TypeError('Set GEMINI_API_KEY for the gemini-live profile.');
+  if ((profile === 'pipeline' && !pipelineId) || !['AP', 'CN', 'US', 'EU'].includes(area))
     throw new TypeError('Set AGORA_PIPELINE_ID and a valid AGORA_AREA.');
   if (enableInterruption !== undefined && typeof enableInterruption !== 'boolean')
     throw new TypeError('enableInterruption must be a boolean.');
@@ -31,6 +38,52 @@ export function createAgoraAgentFactory({
       /[\r\n]/.test(asrLanguage))
   )
     throw new TypeError('Provide a valid ASR language.');
+  const gemini =
+    profile === 'gemini-live'
+      ? new GeminiLive({
+          apiKey: geminiApiKey,
+          model: geminiModel,
+          instructions: seoulGuideInstructions,
+          greetingMessage: seoulGuideGreeting,
+          transcribeUser: true,
+          transcribeAgent: true,
+          inputModalities: ['audio', 'text'],
+          outputModalities: ['audio'],
+        }).toConfig()
+      : undefined;
+  function modelProperties(tools) {
+    if (gemini) return { mllm: { ...gemini, enable: true, ...(tools.length ? { tools } : {}) } };
+    if (profile === 'pipeline')
+      return {
+        ...(tools.length ? { llm: { tools } } : {}),
+        ...(asrLanguage ? { asr: { language: asrLanguage } } : {}),
+      };
+    return {
+      asr: {
+        vendor: 'deepgram',
+        language: 'en-US',
+        params: { language: 'en-US' },
+      },
+      llm: {
+        system_messages: [
+          {
+            role: 'system',
+            content: seoulGuideInstructions,
+          },
+        ],
+        max_history: 15,
+        greeting_message: seoulGuideGreeting,
+        input_modalities: ['text', 'image'],
+        style: 'openai',
+        ...(tools.length ? { tools } : {}),
+      },
+      tts: {
+        vendor: 'minimax',
+        params: { voice_setting: { voice_id: 'English_captivating_female1' } },
+      },
+    };
+  }
+
   const client = new AgoraClient({
     area: Area[area],
     appId,
@@ -55,7 +108,7 @@ export function createAgoraAgentFactory({
       };
       log('agent.http_request', {
         ...context,
-        body: redactDiagnostics(body, [certificate]),
+        body: redactDiagnostics(body, [certificate, gemini?.api_key]),
       });
       try {
         return await globalThis.fetch(url, options);
@@ -135,15 +188,14 @@ export function createAgoraAgentFactory({
               {
                 appid: appId,
                 name: `aiui-${sessionId}`,
-                ...(seoulGuide
-                  ? {
-                      preset: [
-                        AgentPresets.asr.deepgramNova3,
-                        AgentPresets.llm.openaiGpt4oMini,
-                        AgentPresets.tts.minimaxSpeech26Turbo,
-                      ].join(','),
-                    }
-                  : { pipeline_id: pipelineId }),
+                ...(profile === 'pipeline' && { pipeline_id: pipelineId }),
+                ...(profile === 'seoul-guide' && {
+                  preset: [
+                    AgentPresets.asr.deepgramNova3,
+                    AgentPresets.llm.openaiGpt4oMini,
+                    AgentPresets.tts.minimaxSpeech26Turbo,
+                  ].join(','),
+                }),
                 properties: {
                   channel,
                   token: rtcToken,
@@ -162,35 +214,7 @@ export function createAgoraAgentFactory({
                       }
                     : {}),
                   ...(enableRtm ? { parameters: { data_channel: 'rtm' } } : {}),
-                  ...(seoulGuide
-                    ? {
-                        asr: {
-                          vendor: 'deepgram',
-                          language: 'en-US',
-                          params: { language: 'en-US' },
-                        },
-                        llm: {
-                          system_messages: [
-                            {
-                              role: 'system',
-                              content: seoulGuideInstructions,
-                            },
-                          ],
-                          max_history: 15,
-                          greeting_message: seoulGuideGreeting,
-                          input_modalities: ['text', 'image'],
-                          style: 'openai',
-                          ...(tools.length ? { tools } : {}),
-                        },
-                        tts: {
-                          vendor: 'minimax',
-                          params: { voice_setting: { voice_id: 'English_captivating_female1' } },
-                        },
-                      }
-                    : {
-                        ...(tools.length ? { llm: { tools } } : {}),
-                        ...(asrLanguage ? { asr: { language: asrLanguage } } : {}),
-                      }),
+                  ...modelProperties(tools),
                   idle_timeout: 60,
                 },
               },
@@ -201,7 +225,7 @@ export function createAgoraAgentFactory({
             sessionId,
             channel,
             status: rawResponse.status,
-            body: redactDiagnostics(result, [certificate, rtcToken]),
+            body: redactDiagnostics(result, [certificate, rtcToken, gemini?.api_key]),
             durationMs: Date.now() - startedAt,
           });
           responseLogged = true;
@@ -222,7 +246,7 @@ export function createAgoraAgentFactory({
               channel,
               responseReceived: Number.isInteger(error.statusCode),
               status: error.statusCode ?? null,
-              body: redactDiagnostics(error.body ?? null, [certificate, rtcToken]),
+              body: redactDiagnostics(error.body ?? null, [certificate, rtcToken, gemini?.api_key]),
               ...errorInfo(error),
             });
           log('agent.start_failed', {
