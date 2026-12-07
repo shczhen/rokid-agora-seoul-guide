@@ -17,8 +17,8 @@ Start a call, turn on **Live view** once, and ask a question while looking at a 
 
 3. Start or restart the backend with `npm run example:server`. Build and [sync the glasses app](../README.md#sync-and-try-it) if the installed version predates Live view.
 4. Open Seoul Guide and tap **Let’s talk**. Ask “How do I ask for directions in Korean?” You can interrupt the guide with a follow-up.
-5. Select **Live view**. Face the first sign and wait for **Live view on**. Ask “What does this sign say?” and compare the spoken answer with the sign.
-6. Face a second sign with different text. Hold it steady for a few seconds. Ask “What does this one say now?” Check that the guide reads the new text. For a tabletop demo, write two different gate numbers on two cards.
+5. Select **Live view**. Show [the first card](images/gemini-live/card-a.png) and wait for **Live view on**. Ask “What does this sign say?” and compare the spoken answer with the sign.
+6. Switch to [the second card](images/gemini-live/card-b.png). Hold it steady for a few seconds. Ask “What does this one say now?” Check that the guide reads the new text. You can also write your own gate numbers on paper.
 7. Select **Camera off**. The microphone stays on. Show a third card and ask about the new number. The guide should ask you to share the view. You can still ask it to translate something you already discussed.
 8. Select **Captions** to read an earlier turn. Tap **Back to live** to follow new words. Double-tap the temple to end the call and exit.
 
@@ -38,7 +38,18 @@ flowchart LR
 
 While the wearer shares the camera, the glasses upload one compressed image at a time. They wait two seconds after each successful upload before capturing again. The backend keeps the newest frame in session memory. When Gemini Live needs to see something, it calls `inspectLiveView` with the wearer’s question. The backend sends the latest frame and question to the Google image model, then returns its findings to the ongoing voice turn. The frame expires after 12 seconds. Closing the view or the session discards it.
 
-Set `GEMINI_LIVE_MODEL` to select a supported Agora voice model and `GEMINI_VISION_MODEL` to select a Google model that accepts images with `generateContent`. Check both models’ access and quota for your Google project. [Agora Gemini Live adapter](https://docs.agora.io/en/ai/models/mllm/gemini) · [Google image understanding](https://ai.google.dev/gemini-api/docs/image-understanding)
+The default pair is `models/gemini-3.8-live` for voice and `gemini-3.5-flash-lite` for reading a frame. Set `GEMINI_LIVE_MODEL` to select a supported Agora voice model and `GEMINI_VISION_MODEL` to select a Google model that accepts images with `generateContent`. Check both models’ access and quota for your Google project. [Agora Gemini Live adapter](https://docs.agora.io/en/ai/models/mllm/gemini) · [Google image understanding](https://ai.google.dev/gemini-api/docs/image-understanding)
+
+## Two signs in one live call
+
+A desktop RTC participant played two English questions into one Agora ConvoAI session. The test client uploaded two different number cards through the glasses frame endpoint. Each question triggered a separate tool callback. The participant received Gemini’s reply as remote audio and through the caption service. The numbers appeared only in the images.
+
+| First sign                                                                  | Second sign                                                                  |
+| --------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| ![First card showing 0793](images/gemini-live/card-a.png)                   | ![Second card showing 5264](images/gemini-live/card-b.png)                   |
+| ![Guide caption reading 0, 7, 9, 3](images/gemini-live/05-first-answer.png) | ![Guide caption reading 5, 2, 6, 4](images/gemini-live/06-second-answer.png) |
+
+The two lens images above replay the [recorded captions](images/gemini-live/rtc-turns.json) in the Ink simulator. To check the physical camera and lens, repeat steps 5 and 6 with the glasses.
 
 ## Screenshots
 

@@ -1,0 +1,14 @@
+[
+  {
+    "card": "card-a.png",
+    "number": "0793",
+    "question": "Read the four digits on the sign I am looking at right now. Say only the digits.",
+    "answer": "0, 7, 9, 3"
+  },
+  {
+    "card": "card-b.png",
+    "number": "5264",
+    "question": "What four digits are on the sign now? Use the new view and say only its digits.",
+    "answer": "5, 2, 6, 4."
+  }
+]

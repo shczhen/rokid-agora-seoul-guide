@@ -1,6 +1,6 @@
 /** Answer one visual question from one frame. Credentials and images stay out of logs. */
 export function createGeminiVision({ apiKey, model, fetch = globalThis.fetch }) {
-  const modelId = (model?.trim() || 'gemini-3.8-flash').replace(/^models\//, '');
+  const modelId = (model?.trim() || 'gemini-3.5-flash-lite').replace(/^models\//, '');
   if (!/^gemini-[a-zA-Z0-9.-]+$/.test(modelId))
     throw new Error('Set GEMINI_VISION_MODEL to a Gemini image-capable model ID.');
   if (!apiKey?.trim()) throw new Error('Set GEMINI_API_KEY for live view.');

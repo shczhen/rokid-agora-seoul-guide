@@ -1,9 +1,10 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { localCallTransport } from './ink-action-labels.js';
 
-// The simulator replays a wearer question. Model answers and credentials never enter the fixture.
-const recipeBackend = `
+// Replay the supplied caption after the camera path uploads its first frame.
+function recipeBackend(role, text) {
+  return `
 export { createAgoraVoiceSession } from './fixture-voice.js';
 export function createHttpVoiceBackend() {
   let release;
@@ -18,14 +19,17 @@ export function createHttpVoiceBackend() {
       if (after) return new Promise(() => {});
       await firstFrame;
       return { revision: 1, status: 'connected', messages: [
-        { id:'user:1:0', role:'user', text:'What does this sign say?', status:'final' }
+        { id:'${role}:1:0', role:'${role}', text:${JSON.stringify(text)}, status:'final' }
       ] };
     }
   };
 }`;
+}
 
 // This function runs in Chrome with a separate Ink instance. Tap and swipe go through Ink's input path.
-async function openRecipeView(voice, backend) {
+async function openRecipeView(voice, backend, cardBase64) {
+  window.recipeView?.destroy();
+  window.recipeState = null;
   const { createInkView } = await import('/ink/index.js');
   const files = await (await fetch('/bundle')).json();
   files['lib/agora-aiui/fixture-voice.js'] = voice;
@@ -36,18 +40,7 @@ async function openRecipeView(voice, backend) {
   document.body.replaceChildren(canvas);
   document.body.style.cssText = 'margin:0;background:black';
   canvas.style.cssText = 'display:block;margin:0';
-  const card = document.createElement('canvas');
-  card.width = 320;
-  card.height = 180;
-  const ctx = card.getContext('2d');
-  ctx.fillStyle = 'white';
-  ctx.fillRect(0, 0, card.width, card.height);
-  ctx.fillStyle = 'black';
-  ctx.font = 'bold 60px sans-serif';
-  ctx.fillText('EXIT 3', 48, 115);
-  const data = new Uint8Array(
-    await (await new Promise((r) => card.toBlob(r, 'image/jpeg'))).arrayBuffer(),
-  );
+  const data = Uint8Array.from(atob(cardBase64), (char) => char.charCodeAt(0));
   const view = await createInkView({
     canvas,
     width: 448,
@@ -60,7 +53,7 @@ async function openRecipeView(voice, backend) {
         request: ({ permissions }) => permissions.map((name) => ({ name, granted: true })),
       },
       media: {
-        takePhoto: () => ({ data, mimeType: 'image/jpeg' }),
+        takePhoto: () => ({ data, mimeType: 'image/png' }),
       },
     },
     scriptExecution: { timeoutMs: 10000 },
@@ -78,6 +71,7 @@ async function openRecipeView(voice, backend) {
     }}), 100);
   `,
   );
+  window.recipeView = view;
   view.startRendering();
   view.openBundle({ appId: 'seoul-guide-recipe', files });
   view.focus();
@@ -121,13 +115,19 @@ export async function captureRecipeScreenshots(call, directory) {
     });
     await writeFile(path.join(directory, name + '.png'), Buffer.from(result.data, 'base64'));
   }
-  await evaluate(
-    `(${openRecipeView.toString()})(${JSON.stringify(localCallTransport)},${JSON.stringify(recipeBackend)})`,
-  );
-  await wait("window.recipeState?.phase === 'idle'");
-  await snapshot('01-ready');
-  await evaluate("window.recipeKey('Enter')");
-  await wait('window.recipeState?.running === true');
+  const fixture = new URL('../docs/images/gemini-live/', import.meta.url);
+  async function openCall(cardFile, role, caption) {
+    const data = (await readFile(new URL(cardFile, fixture))).toString('base64');
+    const args = [localCallTransport, recipeBackend(role, caption), data].map((arg) =>
+      JSON.stringify(arg),
+    );
+    await evaluate(`(${openRecipeView.toString()})(${args.join(',')})`);
+    await wait("window.recipeState?.phase === 'idle'");
+    if (role === 'user') await snapshot('01-ready');
+    await evaluate("window.recipeKey('Enter')");
+    await wait('window.recipeState?.running === true');
+  }
+  await openCall('card-a.png', 'user', 'What does this sign say?');
   await snapshot('02-live-view');
   await delay(420);
   await evaluate("window.recipeKey('Enter')");
@@ -140,4 +140,15 @@ export async function captureRecipeScreenshots(call, directory) {
   await evaluate("window.recipeKey('Enter')");
   await wait('window.recipeState?.reading === true');
   await snapshot('04-captions');
+
+  const turns = JSON.parse(await readFile(new URL('rtc-turns.json', fixture), 'utf8'));
+  for (const [i, turn] of turns.entries()) {
+    await openCall(turn.card, 'assistant', turn.answer);
+    await delay(450);
+    await evaluate("window.recipeKey('Enter')");
+    await wait(
+      `window.recipeState?.speaker === 'assistant' && window.recipeState.lines.join(' ').trim() === ${JSON.stringify(turn.answer)}`,
+    );
+    await snapshot(i === 0 ? '05-first-answer' : '06-second-answer');
+  }
 }

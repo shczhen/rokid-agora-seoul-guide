@@ -118,7 +118,7 @@ test('Gemini vision contacts a fixed provider with one inline image and exposes 
   const [url, init] = requests[0];
   assert.equal(
     url,
-    'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
   );
   assert.equal(init.headers['x-goog-api-key'], 'test-only');
   assert.deepEqual(JSON.parse(init.body).contents[0].parts, [
