@@ -661,7 +661,7 @@
         <text class="name">{{copy.name}}</text>
         <text class="state">{{title}}</text>
       </view>
-      <text class="version">1.0.19</text>
+      <text class="version">1.1.0</text>
     </view>
     <view ink:else class="header">
       <text ink:if="{{!cameraOpen && active && photoStatus}}" class="state">{{photoStatus}}</text>
