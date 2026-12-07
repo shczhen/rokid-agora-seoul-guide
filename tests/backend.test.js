@@ -9,6 +9,7 @@ import { createSessionService, participantUids } from '../examples/server/sessio
 import { createVoiceHandler, bearerAuthorizer } from '../examples/server/http.js';
 import { createAgoraAgentFactory } from '../examples/server/agora.js';
 import {
+  guideInstructions,
   seoulGuideGreeting,
   seoulGuideInstructions,
 } from '../examples/server/seoul-guide-prompt.js';
@@ -970,7 +971,7 @@ test('Gemini Live sends the guide and both transcripts through the multimodal ag
   assert.equal(mllm.api_key, apiKey);
   assert.equal(mllm.params.model, 'models/gemini-3.8-live');
   assert.equal(mllm.greeting_message, seoulGuideGreeting);
-  assert.equal(mllm.params.instructions, seoulGuideInstructions);
+  assert.equal(mllm.params.instructions, guideInstructions('voice-only'));
   assert.equal(mllm.params.transcribe_user, true);
   assert.equal(mllm.params.transcribe_agent, true);
   assert.deepEqual(mllm.input_modalities, ['audio', 'text']);

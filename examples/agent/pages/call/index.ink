@@ -4,6 +4,7 @@
   import { createCallTools } from './tools.js';
   import wx from 'wx';
   import { captureInkPhoto, capturePhoto } from './photo.js';
+  import { streamLiveView } from './live-view.js';
   import configuration from '../../configuration.js';
   import { changedFields, createCaptionReader, presentCall } from './presentation.js';
 
@@ -31,6 +32,9 @@
       photoFirstTrial: configuration.photoFirstTrial === true,
       inkCamera: configuration.cameraCapture === 'ink-camera' && !configuration.photoFirstTrial,
       cameraOpen: false,
+      visionMode: 'photo',
+      viewState: 'off',
+      viewPreview: false,
       closing: false,
       trialStartLabel: 'Take photo & talk',
       micMuted: false,
@@ -101,7 +105,8 @@
           this.reader.move(event.code === 'ArrowUp' ? -1 : 1, now);
           this.renderCaptions(now);
         } else {
-          const controls = this.data.reviewAfterCall ? ['start', 'captions'] : ['photo', 'captions', 'end'];
+          const controls = this.data.reviewAfterCall ? ['start', 'captions']
+            : this.data.visionMode === 'voice-only' && !this.data.canResume && !this.data.speakerMuted ? ['captions', 'end'] : ['photo', 'captions', 'end'];
           const delta = event.code === 'ArrowUp' ? -1 : 1;
           const index = controls.indexOf(this.data.controlFocus);
           this.setData({ controlFocus: controls[(index + delta + controls.length) % controls.length] });
@@ -197,9 +202,64 @@
       if (now < this.nextControlAt || now < this.nextStartAt || this.data.photoBusy) return;
       // A host can deliver both the confirmation key and a completed tap.
       this.nextControlAt = now + 450;
-      if (this.data.canResume) void this.resumeAudio();
+      if (this.view) this.stopLiveView();
+      else if (this.data.canResume) void this.resumeAudio();
       else if (this.data.speakerMuted) this.toggleSpeaker();
-      else void this.takePhoto();
+      else if (this.data.visionMode === 'live') this.startLiveView();
+      else if (this.data.visionMode === 'photo') void this.takePhoto();
+    },
+    startLiveView() {
+      const sessionId = this.photoSessionId;
+      if (this.view || !sessionId || this.data.visionMode !== 'live') return;
+      const epoch = (this.viewEpoch || 0) + 1;
+      this.viewEpoch = epoch;
+      const controller = new AbortController();
+      const signal = controller.signal;
+      this.view = { sessionId, epoch, controller };
+      this.photoNoticeUntil = 0;
+      this.setData({ viewState: 'starting', viewPreview: true, photoStatus: '' });
+      const watchdog = () => {
+        if (this.viewTimer != null) clearTimeout(this.viewTimer);
+        this.viewTimer = setTimeout(() => {
+          if (signal.aborted) return;
+          this.stopLiveView('Live view timed out. Try again.');
+        }, 18000);
+      };
+      watchdog();
+      void streamLiveView({
+        wx, signal,
+        onWebCamera: () => { if (!signal.aborted) this.setData({ viewPreview: false }); },
+        send: (sequence, image) => this.backend.updateView({ sessionId, epoch, sequence, image, signal }),
+        onReceived: () => {
+          if (signal.aborted) return;
+          if (this.data.viewState !== 'on') this.setData({ viewState: 'on' });
+          watchdog();
+        },
+      }).catch(error => {
+        if (signal.aborted) return;
+        const denied = error?.name === 'NotAllowedError' || error?.name === 'SecurityError';
+        this.stopLiveView(denied ? 'Allow camera access and try again.' : 'Live view failed. Try again.');
+      });
+    },
+    stopLiveView(message) {
+      const view = this.view;
+      if (!view) return;
+      this.view = null;
+      if (this.viewTimer != null) clearTimeout(this.viewTimer);
+      this.viewTimer = null;
+      view.controller.abort();
+      if (!this.unloaded) {
+        this.setData({ viewState: 'off', viewPreview: false });
+        if (message) this.photoNotice(message);
+      }
+      // Invalidate this generation even if an older upload reaches the server later.
+      const clearView = () => this.backend.updateView({ sessionId: view.sessionId, epoch: view.epoch, sequence: 0 });
+      void clearView().catch(() => {
+        if (this.photoSessionId === view.sessionId && this.viewEpoch === view.epoch) return clearView();
+      }).catch(() => {
+        if (!this.unloaded && !this.pageHidden && this.photoSessionId === view.sessionId && this.viewEpoch === view.epoch)
+          this.photoNotice('Camera off. Service unreachable.');
+      });
     },
     closeViewfinder() {
       if (!this.unloaded && this.data.cameraOpen) this.setData({ cameraOpen: false });
@@ -220,6 +280,7 @@
     onHide() {
       // The native viewfinder or permission dialog can temporarily cover this page.
       this.pageHidden = true;
+      this.stopLiveView();
       if (this.data.inkCamera && (this.data.cameraOpen || this.photoController)) this.cancelPhoto();
     },
     onUnload() {
@@ -250,6 +311,7 @@
       if (this.voice && this.update) this.voice.removeEventListener('statechange', this.update);
     },
     clearLevelTimer(keepPhoto = false) {
+      this.stopLiveView();
       if (!keepPhoto) this.cancelPhoto();
       this.photoSessionId = null;
       if (this.levelTimer != null) clearInterval(this.levelTimer);
@@ -322,8 +384,8 @@
           await this.startVoice(controller);
           if (signal.aborted) return;
           sessionId = this.photoSessionId;
-          if (!sessionId) {
-            this.photoNotice('Could not start a photo-enabled call.');
+          if (!sessionId || this.data.visionMode !== 'photo') {
+            this.photoNotice('Start the camera during the call if available.');
             return;
           }
           image = this.preCallImage;
@@ -440,6 +502,8 @@
       });
       if (patch.canControl === false || (state.microphoneSuppressed && this.data.voiceFocus === 'microphone'))
         patch.voiceFocus = 'end';
+      if (this.data.visionMode === 'voice-only' && this.data.controlFocus === 'photo' &&
+          state.audio === 'running' && !state.speakerMuted) patch.controlFocus = 'captions';
       if (Object.keys(patch).length) this.setData(patch);
     },
     async connect() {
@@ -459,20 +523,26 @@
       this.captionWidth = this.captionHeight = 0;
       this.photoNoticeUntil = 0;
       this.relayLive = false;
+      this.viewEpoch = 0;
       this.setData({
         captionSpeaker: '', captionLines: [], captionPage: 0, readingCaptions: false, controlFocus: 'photo', voiceFocus: 'end',
         captionTotal: 0, captionFollowing: true, reviewAfterCall: false, captionStatus: '', photoReady: false,
         photoStatus: preCallController ? 'Starting voice…' : '',
+        viewState: 'off', viewPreview: false, visionMode: 'photo',
       });
       this.startedAt = 0;
       this.speakingUntil = 0;
       const backend = this.backend;
       let captionSessionId;
+      let sessionId;
+      let visionMode;
       const voice = createAgoraVoiceSession({
         backend: {
           ...backend,
           async createSession(options) {
             const reservation = await backend.createSession({ ...options, captionMode: 'relay' });
+            sessionId = reservation.id;
+            visionMode = reservation.visionMode;
             if (reservation.captionMode === 'relay') captionSessionId = reservation.id;
             return reservation;
           },
@@ -491,6 +561,7 @@
       this.update = () => {
         if (this.unloaded || this.voice !== voice) return;
         const state = voice.getState();
+        if (state.media === 'disconnected') this.stopLiveView();
         if (state.lifecycle !== 'running') {
           this.clearLevelTimer(state.lifecycle === 'starting' && preCallController != null && this.photoController === preCallController);
           this.speakingUntil = 0;
@@ -505,11 +576,11 @@
         this.levelTimer = setInterval(() => this.refreshAudio(voice), 160);
         this.captionController = new AbortController();
         const signal = this.captionController.signal;
-        if (captionSessionId) {
-          this.photoSessionId = captionSessionId;
-          this.setData({ photoReady: true });
-          void this.pollCaptions(captionSessionId, 0, signal);
+        if (visionMode === 'live' || visionMode === 'voice-only' || captionSessionId) {
+          this.photoSessionId = sessionId;
+          this.setData({ photoReady: true, visionMode: visionMode || 'photo', controlFocus: visionMode === 'voice-only' ? 'captions' : 'photo' });
         }
+        if (captionSessionId) void this.pollCaptions(captionSessionId, 0, signal);
         this.captionTimer = setInterval(() => void this.checkCaptionHistory(voice, signal), 3000);
         this.refreshAudio(voice);
       } catch {
@@ -590,12 +661,16 @@
         <text class="name">{{copy.name}}</text>
         <text class="state">{{title}}</text>
       </view>
-      <text class="version">1.0.18</text>
+      <text class="version">1.0.19</text>
     </view>
     <view ink:else class="header">
       <text ink:if="{{!cameraOpen && active && photoStatus}}" class="state">{{photoStatus}}</text>
       <text ink:else class="speaker">{{!cameraOpen && captionPage && (canControl || reviewAfterCall) ? (captionSpeaker === 'user' ? 'You' : copy.name) : copy.name}}</text>
-      <text ink:if="{{!cameraOpen && !readingCaptions && !photoStatus && ((canControl && photoReady) || reviewAfterCall)}}" class="hint">Swipe to select</text>
+      <view ink:if="{{viewState !== 'off'}}" class="view-status">
+        <camera ink:if="{{viewPreview}}" class="view-preview"></camera>
+        <text class="state">{{viewState === 'on' ? 'Live view on' : 'Opening camera…'}}</text>
+      </view>
+      <text ink:elif="{{!cameraOpen && !readingCaptions && !photoStatus && ((canControl && photoReady) || reviewAfterCall)}}" class="hint">Swipe to select</text>
       <view class="agent-state">
         <image class="status-tower" src="/assets/namsan-tower.svg" mode="aspectFit" />
         <text class="state">{{title}}</text>
@@ -630,11 +705,11 @@
     </view>
     <view ink:elif="{{(canControl && photoReady) || (reviewAfterCall && !active)}}" class="controls call-footer">
       <view class="action-strip">
-        <view ink:if="{{active}}" class="action" catchtap="selectPhoto">
+        <view ink:if="{{active && (visionMode !== 'voice-only' || canResume || speakerMuted)}}" class="action" catchtap="selectPhoto">
           <text class="cursor">{{controlFocus === 'photo' ? '>' : ''}}</text>
-          <text class="action-label">{{canResume || speakerMuted ? 'Resume sound' : 'Take photo'}}</text>
+          <text class="action-label">{{viewState !== 'off' ? 'Camera off' : canResume || speakerMuted ? 'Resume sound' : visionMode === 'live' ? 'Live view' : 'Take photo'}}</text>
         </view>
-        <view ink:else class="action" catchtap="selectStart">
+        <view ink:elif="{{!active}}" class="action" catchtap="selectStart">
           <text class="cursor">{{controlFocus === 'start' ? '>' : ''}}</text>
           <text class="action-label">{{copy.restart}}</text>
         </view>
@@ -711,6 +786,8 @@
   .caption-line { width: 100%; font-size: 19px; line-height: 25px; }
   .prompt { width: 100%; font-size: 17px; line-height: 22px; }
   .camera-preview { width: 100%; height: 100%; }
+  .view-status { flex-direction: row; align-items: center; gap: 4px; }
+  .view-preview { width: 24px; height: 18px; }
   .controls { min-height: 26px; gap: 8px; }
   .action-strip { gap: 8px; }
   .call-footer, .page-info { justify-content: space-between; }

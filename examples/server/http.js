@@ -1,5 +1,6 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { ServiceError } from './sessions.js';
+import { maxFrameBytes, maxPhotoBytes } from './photo-format.js';
 import { errorInfo } from './logging.js';
 
 /** Bound request bodies before buffering, including requests using chunked transfer. */
@@ -130,18 +131,20 @@ export function createVoiceHandler({ service, authorize, allowedOrigins = [], lo
         const relay = service.authorizeToolCall(toolRoute[1], request.headers.authorization);
         return reply(200, await relay.invoke(await readBody(request)));
       }
-      const photoRoute = /^\/voice\/sessions\/([\da-f-]{36})\/photo$/.exec(path);
+      const imageRoute = /^\/voice\/sessions\/([\da-f-]{36})\/(photo|view)$/.exec(path);
       const hasBody =
         request.headers['transfer-encoding'] || Number(request.headers['content-length'] ?? 0) > 0;
-      if (hasBody && path !== '/voice/sessions' && toolRoute?.[2] !== 'result' && !photoRoute) {
+      if (hasBody && path !== '/voice/sessions' && toolRoute?.[2] !== 'result' && !imageRoute) {
         response.setHeader('Connection', 'close');
         throw new ServiceError(413, 'BODY_NOT_ALLOWED');
       }
       const owner = await authorize(request);
       if (typeof owner !== 'string' || !owner) throw new ServiceError(401, 'UNAUTHORIZED');
-      if (photoRoute) {
-        // Accept an 8 MiB camera image as base64 JSON. Other routes retain the 64 KiB limit.
-        const body = await readBody(request, Math.ceil((8 * 1024 * 1024) / 3) * 4 + 128, 15000);
+      if (imageRoute) {
+        const limit = imageRoute[2] === 'view' ? maxFrameBytes : maxPhotoBytes;
+        const body = await readBody(request, Math.ceil(limit / 3) * 4 + 128, 15000);
+        if (imageRoute[2] === 'view')
+          return reply(200, service.updateView(imageRoute[1], owner, body));
         if (
           typeof body?.image !== 'string' ||
           Object.keys(body).some((key) => key !== 'image' && key !== 'photoTrial')
@@ -149,7 +152,7 @@ export function createVoiceHandler({ service, authorize, allowedOrigins = [], lo
           throw new ServiceError(400, 'INVALID_PHOTO');
         return reply(
           200,
-          await service.sendPhoto(photoRoute[1], owner, body.image, body.photoTrial),
+          await service.sendPhoto(imageRoute[1], owner, body.image, body.photoTrial),
         );
       }
       if (path === '/voice/sessions') {

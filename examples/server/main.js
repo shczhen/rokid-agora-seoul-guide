@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { createAgoraAgentFactory } from './agora.js';
 import { bearerAuthorizer, createVoiceHandler } from './http.js';
 import { createSessionService } from './sessions.js';
+import { createGeminiVision } from './gemini-vision.js';
 import { createDiagnosticLogger } from './logging.js';
 
 const log = createDiagnosticLogger();
@@ -37,6 +38,14 @@ const service = createSessionService({
   appId,
   certificate,
   createAgent,
+  profile,
+  inspectFrame:
+    profile === 'gemini-live' && process.env.VOICE_TOOLS_PUBLIC_URL
+      ? createGeminiVision({
+          apiKey: process.env.GEMINI_API_KEY,
+          model: process.env.GEMINI_VISION_MODEL,
+        })
+      : undefined,
   captionBrowser,
   baseURL: whipBaseURL,
   toolsPublicURL: process.env.VOICE_TOOLS_PUBLIC_URL,

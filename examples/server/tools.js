@@ -10,8 +10,14 @@ export function publicToolsURL(value) {
   return url.href.replace(/\/$/, '');
 }
 
-/** Session-scoped delivery only. Tool implementations never run in this server. */
-export function createToolRelay({ definitions, url, callTimeout = 8000, waitTimeout = 10_000 }) {
+/** Route authenticated calls to the session’s server tool or its glasses. */
+export function createToolRelay({
+  definitions,
+  url,
+  serverTool,
+  callTimeout = 8000,
+  waitTimeout = 10_000,
+}) {
   const token = `Bearer ${randomBytes(32).toString('base64url')}`;
   const expected = Buffer.from(token);
   const calls = new Map();
@@ -61,6 +67,7 @@ export function createToolRelay({ definitions, url, callTimeout = 8000, waitTime
       const definition = definitions.find((tool) => tool.name === name);
       if (!validCallId(id) || !definition || !matches(definition.parameters, args))
         throw new ServiceError(400, 'INVALID_TOOL_CALL');
+      if (serverTool?.name === name) return serverTool.invoke(id, args.question);
       const identity = JSON.stringify([name, args]);
       const previous = calls.get(id);
       if (previous) {

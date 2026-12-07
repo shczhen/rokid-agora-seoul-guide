@@ -19,3 +19,5 @@ Use any of these checks, in any order. Replace the object, person, or plans with
 - Face a poster and tap “Take photo”. Wait for “Photo received. Ask your question.” Then ask, “Which words on this poster tell me who made it?” Check the answer against what you can actually read.
 - Say, “I like handmade ceramics. How do I ask the maker in Korean whether I can try the pottery wheel?” Listen for a phrase you could say aloud and its English meaning.
 - Say, “Help me tell my friend in Korean that we’ll meet at the entrance at three.” While the guide is speaking, say “Actually, four. Same place.” Listen for four o’clock and the same entrance in the revised message.
+
+After the single-photo guide works, try the [Gemini Live recipe](gemini-live.md) for realtime voice with a changing camera view. Enable the `gemini-live` profile and configure the public HTTPS tool callback on the backend. Give the wearer an explicit Live view control. Start a call, share the view, read two different signs without another shutter press, then turn off the camera and keep talking.

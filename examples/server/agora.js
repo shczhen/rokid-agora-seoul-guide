@@ -3,7 +3,11 @@ import agoraToken from 'agora-token';
 import { isAgoraUid } from '../../src/agora.js';
 import { historySnapshot } from '../../src/transcripts.js';
 import { errorInfo, redactDiagnostics } from './logging.js';
-import { seoulGuideGreeting, seoulGuideInstructions } from './seoul-guide-prompt.js';
+import {
+  guideInstructions,
+  seoulGuideGreeting,
+  seoulGuideInstructions,
+} from './seoul-guide-prompt.js';
 
 const { ConvoAITokenBuilder } = agoraToken;
 
@@ -38,12 +42,15 @@ export function createAgoraAgentFactory({
       /[\r\n]/.test(asrLanguage))
   )
     throw new TypeError('Provide a valid ASR language.');
+  if (profile === 'gemini-live' && geminiModel?.trim() === 'gemini-4-live')
+    throw new TypeError(
+      'gemini-4-live needs the Gemini 4 preview gateway. This recipe uses the Agora production adapter.',
+    );
   const gemini =
     profile === 'gemini-live'
       ? new GeminiLive({
           apiKey: geminiApiKey,
           model: geminiModel,
-          instructions: seoulGuideInstructions,
           greetingMessage: seoulGuideGreeting,
           transcribeUser: true,
           transcribeAgent: true,
@@ -52,7 +59,20 @@ export function createAgoraAgentFactory({
         }).toConfig()
       : undefined;
   function modelProperties(tools) {
-    if (gemini) return { mllm: { ...gemini, enable: true, ...(tools.length ? { tools } : {}) } };
+    if (gemini) {
+      const live = tools.some((tool) => tool.function?.name === 'inspectLiveView');
+      return {
+        mllm: {
+          ...gemini,
+          enable: true,
+          params: {
+            ...gemini.params,
+            instructions: guideInstructions(live ? 'live' : 'voice-only'),
+          },
+          ...(tools.length ? { tools } : {}),
+        },
+      };
+    }
     if (profile === 'pipeline')
       return {
         ...(tools.length ? { llm: { tools } } : {}),
@@ -263,7 +283,11 @@ export function createAgoraAgentFactory({
       },
       async stop() {
         if (!agentId && uncertainUntil) {
-          log('agent.reconciling', { sessionId, channel, cloudEndpoint: client.getCurrentURL() });
+          log('agent.reconciling', {
+            sessionId,
+            channel,
+            cloudEndpoint: client.getCurrentURL(),
+          });
           try {
             const page = await client.agents.list(
               { appid: appId, channel, state: '0,1,2,3', limit: 100 },

@@ -9,7 +9,7 @@ function encodePhoto(bytes) {
   return parts.join('');
 }
 
-function validatePhoto(bytes) {
+export function validatePhoto(bytes) {
   if (!bytes.length) throw new Error('Camera returned an empty photo.');
   if (bytes.length > MAX_PHOTO_BYTES) throw new Error('Photo too large. Try again.');
   const jpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;

@@ -189,6 +189,9 @@ export function createHttpVoiceBackend({
         ...(captionMode === 'relay'
           ? { captionMode: reservation.captionMode === 'relay' ? 'relay' : 'unavailable' }
           : {}),
+        ...(reservation.visionMode === undefined
+          ? {}
+          : { visionMode: reservation.visionMode === 'live' ? 'live' : 'voice-only' }),
         lease: reservation.lease,
         tools: reservation.tools === true,
         ...(reservation.rtm
@@ -266,6 +269,24 @@ export function createHttpVoiceBackend({
     async getTranscripts({ sessionId, signal }) {
       const result = await request(path(sessionId, 'transcripts'), { signal });
       return transcriptSnapshot(result.transcripts);
+    },
+    async updateView({ sessionId, epoch, sequence, image, signal }) {
+      if (
+        !Number.isSafeInteger(epoch) ||
+        epoch < 1 ||
+        !Number.isSafeInteger(sequence) ||
+        sequence < 0
+      )
+        throw new TypeError('Invalid camera frame sequence.');
+      if (sequence === 0 ? image !== undefined : typeof image !== 'string' || !image.length)
+        throw new TypeError('Provide an image for each camera frame and omit it when closing.');
+      const result = await request(path(sessionId, 'view'), {
+        body: { epoch, sequence, image },
+        signal,
+      });
+      if (result?.accepted !== true || result.epoch !== epoch || result.sequence !== sequence)
+        throw new AgoraVoiceError('BACKEND', 'The backend did not acknowledge this camera update.');
+      return result;
     },
     async sendPhoto({ sessionId, image, signal, capturePhase }) {
       if (

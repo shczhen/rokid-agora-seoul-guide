@@ -52,6 +52,8 @@ export interface VoiceLease {
 export interface VoiceReservation {
   id: string;
   captionMode?: 'relay' | 'unavailable';
+  /** Absent for servers using the original single-photo flow. */
+  visionMode?: 'live' | 'voice-only';
   whip: AgoraConnection;
   lease?: VoiceLease;
   rtm?: AgoraRtmConnection;
@@ -205,6 +207,14 @@ export interface VoiceBackend {
     status: 'connecting' | 'connected' | 'disconnected' | 'failed';
     messages: readonly VoiceTranscript[];
   }>;
+  /** Sequence zero closes this camera epoch and discards its last frame. */
+  updateView?(options: {
+    sessionId: string;
+    epoch: number;
+    sequence: number;
+    image?: string;
+    signal?: AbortSignal;
+  }): Promise<{ accepted: true; epoch: number; sequence: number }>;
   /** Add an encoded JPEG, PNG or WebP photo to the active conversation. */
   sendPhoto?(options: {
     sessionId: string;

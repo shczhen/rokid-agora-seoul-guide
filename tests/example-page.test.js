@@ -649,3 +649,116 @@ test('idle and ended review use system Back, and a host without window.close sti
   assert.equal(stops, 1);
   assert.equal(closes, 0);
 });
+
+test('Gemini reservations expose the right controls and seal each live view on stop, background, disconnect or exit', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: 1000 });
+  let mode = 'voice-only';
+  let state, voice;
+  const views = [];
+  const updates = [];
+  const backend = {
+    createSession: async () => ({ id: 'glasses', visionMode: mode, captionMode: 'unavailable' }),
+    updateView: async (packet) => updates.push(packet),
+  };
+  const dependencies = {
+    ...presentation,
+    getCallCopy,
+    configuration: { provider: 'agora' },
+    wx: {},
+    streamLiveView: async (view) => {
+      views.push(view);
+    },
+    createHttpVoiceBackend: () => backend,
+    createAgoraVoiceSession({ backend }) {
+      voice = new EventTarget();
+      state = { lifecycle: 'idle' };
+      voice.getState = () => state;
+      voice.getTranscripts = async () => [];
+      voice.start = async () => {
+        await backend.createSession({});
+        state = { lifecycle: 'running', media: 'connected', audio: 'running' };
+        voice.dispatchEvent(new Event('statechange'));
+      };
+      voice.stop = async () => {};
+      return voice;
+    },
+  };
+  const page = new Function(...Object.keys(dependencies), source)(...Object.values(dependencies));
+  page.setData = (patch) => Object.assign(page.data, patch);
+  page.refreshAudio = () => {};
+  page.onLoad();
+  page.onShow();
+  await page.connect();
+  const tap = () => {
+    t.mock.timers.tick(600);
+    page.onKeyUp({ code: 'Enter', preventDefault() {} });
+  };
+  const swipe = () => page.onKeyUp({ code: 'ArrowDown', preventDefault() {} });
+  assert.equal(page.data.controlFocus, 'captions');
+  swipe();
+  assert.equal(page.data.controlFocus, 'end');
+  swipe();
+  assert.equal(page.data.controlFocus, 'captions');
+  tap();
+  assert.equal(page.data.readingCaptions, true);
+  assert.equal(views.length, 0);
+
+  mode = 'live';
+  await page.startVoice();
+  assert.equal(page.data.controlFocus, 'photo');
+  assert.equal(views.length, 0);
+  tap();
+  assert.equal(page.data.viewState, 'starting');
+  assert.equal(page.data.viewPreview, true);
+  await views[0].send(1, 'same-frame');
+  views[0].onReceived();
+  assert.equal(page.data.viewState, 'on');
+  swipe();
+  tap();
+  assert.equal(page.data.readingCaptions, true);
+  assert.equal(views[0].signal.aborted, false);
+  tap();
+  page.activateSelection('photo');
+  t.mock.timers.tick(600);
+  page.data.speakerMuted = true;
+  page.toggleSpeaker = () => assert.fail('The camera must turn off before restoring sound');
+  page.selectPhoto();
+  page.data.speakerMuted = false;
+  assert.equal(views[0].signal.aborted, true);
+  assert.equal(page.data.viewState, 'off');
+  assert.equal(page.data.viewPreview, false);
+
+  for (const stop of ['hide', 'disconnect', 'timeout', 'unload']) {
+    t.mock.timers.tick(600);
+    page.selectPhoto();
+    assert.equal(page.data.viewState, 'starting');
+    const view = views.at(-1);
+    switch (stop) {
+      case 'hide':
+        page.onHide();
+        page.onShow();
+        break;
+      case 'disconnect':
+        state.media = 'disconnected';
+        voice.dispatchEvent(new Event('statechange'));
+        state.media = 'connected';
+        voice.dispatchEvent(new Event('statechange'));
+        break;
+      case 'timeout':
+        t.mock.timers.tick(18000);
+        assert.match(page.data.photoStatus, /timed out/);
+        break;
+      case 'unload':
+        page.onUnload();
+        break;
+    }
+    assert.equal(view.signal.aborted, true);
+    view.onReceived();
+    if (stop !== 'unload') assert.equal(page.data.viewState, 'off');
+  }
+  assert.deepEqual(
+    updates.filter(({ sequence }) => sequence === 0).map(({ epoch }) => epoch),
+    [1, 2, 3, 4, 5],
+  );
+  assert.equal(updates[0].signal.aborted, true);
+});

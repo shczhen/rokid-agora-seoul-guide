@@ -5,26 +5,11 @@ import { createWhipToken } from './token.js';
 import { toolDefinitions } from '../../src/tool-schema.js';
 import { createToolRelay, publicToolsURL } from './tools.js';
 import { createLiveCaptions } from './live-captions.js';
+import { validatePhoto } from './photo-format.js';
+import { createLiveView, liveViewTool } from './live-view.js';
 import { ServiceError } from './errors.js';
 import { errorInfo } from './logging.js';
 export { ServiceError } from './errors.js';
-
-function photoMimeType(bytes) {
-  if (bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255]))) return 'image/jpeg';
-  if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])))
-    return 'image/png';
-  if (
-    bytes.length >= 20 &&
-    bytes.toString('latin1', 0, 4) === 'RIFF' &&
-    bytes.readUInt32LE(4) === bytes.length - 8 &&
-    bytes.toString('latin1', 8, 12) === 'WEBP' &&
-    ['VP8 ', 'VP8L', 'VP8X'].includes(bytes.toString('latin1', 12, 16))
-  ) {
-    const chunkSize = bytes.readUInt32LE(16);
-    if (chunkSize > 0 && chunkSize + (chunkSize % 2) <= bytes.length - 20) return 'image/webp';
-  }
-  return null;
-}
 
 /** Allocate distinct string accounts for the client and the cloud agent. */
 export function participantUids(id = randomUUID()) {
@@ -44,6 +29,8 @@ export function createSessionService({
   createAgent,
   captionBrowser,
   toolsPublicURL,
+  profile,
+  inspectFrame,
   leaseMs = 90_000,
   maxDurationMs = 30 * 60_000,
   maxSessions = 20,
@@ -118,6 +105,7 @@ export function createSessionService({
 
   function stopRecord(record) {
     record.closing = true;
+    record.view?.close();
     record.tools?.close();
     if (record.stopped) return Promise.resolve();
     if (record.stopPromise) return record.stopPromise;
@@ -157,7 +145,9 @@ export function createSessionService({
         throw new ServiceError(400, 'INVALID_SESSION_OPTIONS');
       let definitions;
       try {
-        definitions = toolDefinitions(tools);
+        definitions = toolDefinitions(
+          profile === 'gemini-live' && toolsRoot && inspectFrame ? [...tools, liveViewTool] : tools,
+        );
       } catch {
         throw new ServiceError(400, 'INVALID_TOOLS');
       }
@@ -181,9 +171,13 @@ export function createSessionService({
         closing: false,
         stopped: false,
       };
+      if (profile === 'gemini-live' && toolsRoot && inspectFrame) {
+        record.view = createLiveView({ inspectFrame, now });
+      }
       if (definitions.length)
         record.tools = createToolRelay({
           definitions,
+          serverTool: record.view && { name: liveViewTool.name, invoke: record.view.inspect },
           url: `${toolsRoot}/voice/sessions/${id}/tools/invoke`,
         });
       const rtm = {
@@ -213,7 +207,8 @@ export function createSessionService({
       });
       return {
         id,
-        ...(record.tools ? { tools: true } : {}),
+        ...(tools.length ? { tools: true } : {}),
+        ...(profile === 'gemini-live' ? { visionMode: record.view ? 'live' : 'voice-only' } : {}),
         ...(captionMode ? { captionMode: record.captions ? 'relay' : 'unavailable' } : {}),
         whip,
         rtm,
@@ -315,30 +310,28 @@ export function createSessionService({
         !['1.0.9/before-call', '1.0.9/during-call', '1.0.10/ink-camera'].includes(photoTrial)
       )
         throw new ServiceError(400, 'INVALID_PHOTO_TRIAL');
-      if (!record.captions) throw new ServiceError(404, 'PHOTOS_UNAVAILABLE');
+      if (profile === 'gemini-live' || !record.captions)
+        throw new ServiceError(404, 'PHOTOS_UNAVAILABLE');
       if (!record.started) throw new ServiceError(409, 'AGENT_NOT_STARTED');
       if (record.photoPending) throw new ServiceError(409, 'PHOTO_BUSY');
-      if (
-        typeof image !== 'string' ||
-        !image ||
-        image.length % 4 !== 0 ||
-        !/^[A-Za-z0-9+/]+={0,2}$/.test(image)
-      )
-        throw new ServiceError(400, 'INVALID_PHOTO');
-      const buf = Buffer.from(image, 'base64');
-      if (buf.length > 8 * 1024 * 1024) throw new ServiceError(413, 'BODY_TOO_LARGE');
-      const type = photoMimeType(buf);
-      if (!type) throw new ServiceError(400, 'INVALID_PHOTO');
+      const { mimeType: type, bytes } = validatePhoto(image);
       const trial = photoTrial === undefined ? null : { photoTrial, photoId: randomUUID() };
       record.photoPending = true;
       try {
         await record.captions.sendPhoto(image, type, trial);
         lookup(id, owner);
-        log('photo.received', { sessionId: id, bytes: buf.length, ...trial });
+        log('photo.received', { sessionId: id, bytes, ...trial });
         return { received: true };
       } finally {
         record.photoPending = false;
       }
+    },
+
+    updateView(id, owner, body) {
+      const record = lookup(id, owner);
+      if (!record.view) throw new ServiceError(404, 'LIVE_VIEW_UNAVAILABLE');
+      if (!record.started) throw new ServiceError(409, 'AGENT_NOT_STARTED');
+      return record.view.update(body);
     },
 
     async getLiveCaptions(id, owner, after, signal) {

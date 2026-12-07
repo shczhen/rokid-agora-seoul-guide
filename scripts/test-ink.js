@@ -248,6 +248,10 @@ try {
         controls.exceptionDetails.exception?.description || controls.exceptionDetails.text,
       );
     console.log('Green-only call controls', controls.result.value);
+    if (process.env.INK_RECIPE_DIR) {
+      const { captureRecipeScreenshots } = await import('./recipe-screenshots.js');
+      await captureRecipeScreenshots(call, process.env.INK_RECIPE_DIR);
+    }
   }
 } finally {
   socket?.close();
