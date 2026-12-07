@@ -1,4 +1,8 @@
 {
+  "agentName": "Seoul Guide",
+  "agentDesc": "An English-speaking travel guide for Seoul. Ask about a place, read a sign through the glasses camera, or ask the guide to speak Korean for you.",
+  "agentPrompt": "Open Seoul Guide when the wearer says “Open Seoul Guide” or asks to use Seoul Guide to explore Seoul, read a sign, or speak Korean.",
+  "nativeVersion": "1.1.0",
   "pages": ["pages/call/index"],
   "permissions": ["RECORD_AUDIO", "CAMERA", "INTERNET"],
   "lifetime": "scene"
