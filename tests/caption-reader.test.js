@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createCaptionReader } from '../examples/agent/pages/call/presentation.js';
+import { createCaptionReader } from '../examples/agent/pages/call/captions.js';
 
 const caption = (id, text, status = 'final') => ({ id, role: id.split(':')[0], text, status });
 const words = (n) => Array.from({ length: n }, (_, i) => 'word' + (i + 1)).join(' ');

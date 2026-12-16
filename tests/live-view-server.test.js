@@ -135,7 +135,7 @@ test('Gemini vision contacts a fixed provider with one inline image and exposes 
   }
 });
 
-test('HTTP view and model callback are isolated to the running session and compatible with legacy profiles', async (t) => {
+test('HTTP view and model callback require a running Gemini Live session with a public URL', async (t) => {
   const calls = [];
   const createAgent = ({ tools }) => {
     calls.push(tools);
@@ -152,9 +152,6 @@ test('HTTP view and model callback are isolated to the running session and compa
   const voice = privateStore.createSession('a');
   assert.equal(voice.visionMode, 'voice-only');
   assert.throws(() => privateStore.updateView(voice.id, 'a', frame(imageA)), { status: 404 });
-  await assert.rejects(privateStore.sendPhoto(voice.id, 'a', imageA), {
-    code: 'PHOTOS_UNAVAILABLE',
-  });
   await privateStore.close();
   const standard = createSessionService({
     ...settings,
@@ -165,9 +162,11 @@ test('HTTP view and model callback are isolated to the running session and compa
   await standard.close();
   const store = createSessionService({ ...settings, toolsPublicURL: 'https://callback.test' });
   t.after(() => store.close());
+  const logs = [];
   const server = createServer(
     createVoiceHandler({
       service: store,
+      log: (event, fields) => logs.push({ event, ...fields }),
       authorize: (req) => (req.headers.authorization === 'Bearer wearer' ? 'wearer' : null),
     }),
   );
@@ -195,7 +194,8 @@ test('HTTP view and model callback are isolated to the running session and compa
     sequence: 1,
   });
   assert.equal((await post(route + '/view', frame(imageB))).status, 409);
-  assert.equal((await post(route + '/photo', { image: imageA })).status, 404);
+  // Single photos travel over Signaling from the glasses. The backend has no photo route.
+  assert.equal((await post(route + '/photo', { image: imageA })).status, 413);
   const tool = calls[0][0],
     callback = route + '/tools/invoke';
   assert.deepEqual(tool.function, liveViewTool);
@@ -248,6 +248,10 @@ test('HTTP view and model callback are isolated to the running session and compa
   tooLarge.destroy();
   await post(route + '/stop');
   assert.equal((await post(callback, payload, tool.server.headers.Authorization)).status, 410);
+  assert.ok(logs.some((entry) => entry.route === route + '/view'));
+  const logged = JSON.stringify(logs);
+  for (const value of [imageA, imageB, 'Bearer wearer', tool.server.headers.Authorization])
+    assert.ok(!logged.includes(value));
 });
 
 test('default Gemini Live uses the production gateway for every operation and sends the vision tool inside mllm', async (t) => {
@@ -267,7 +271,6 @@ test('default Gemini Live uses the production gateway for every operation and se
     ...credentials,
     profile: 'gemini-live',
     geminiApiKey: 'test-only',
-    enableRtm: true,
   });
   const agent = makeAgent({
     sessionId: 'test',

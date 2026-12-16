@@ -10,8 +10,20 @@ import {
   positiveMilliseconds,
 } from './errors.js';
 
-const CAPTURE = {
-  audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+const MICROPHONE = {
+  channelCount: 1,
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+};
+
+const AUDIO_PROFILES = {
+  default: { audio: MICROPHONE },
+  'low-bandwidth': { audio: MICROPHONE, maxBitrate: 24_000 },
+  'ultralow-bandwidth': {
+    audio: { ...MICROPHONE, sampleRate: { ideal: 16_000 } },
+    maxBitrate: 16_000,
+  },
 };
 
 function stopTracks(stream) {
@@ -60,7 +72,10 @@ export class AgoraVoiceSession extends EventTarget {
       !['full-duplex', 'half-duplex'].includes(options.microphoneMode)
     )
       throw new TypeError('microphoneMode must be full-duplex or half-duplex.');
-    this._options = { ...options };
+    const { audioProfile = 'low-bandwidth' } = options;
+    if (typeof audioProfile !== 'string' || !Object.hasOwn(AUDIO_PROFILES, audioProfile))
+      throw new TypeError('audioProfile must be default, low-bandwidth or ultralow-bandwidth.');
+    this._options = { ...options, audioProfile };
     delete this._options.tools;
     this._timeout = positiveMilliseconds(options.timeout, 15_000, 'timeout');
     this._cleanupTimeout = positiveMilliseconds(options.cleanupTimeout, 5_000, 'cleanupTimeout');
@@ -198,8 +213,9 @@ export class AgoraVoiceSession extends EventTarget {
       checkSignal(signal);
 
       step = 'MICROPHONE';
+      const { audio, maxBitrate } = AUDIO_PROFILES[this._options.audioProfile];
       await acquire(
-        navigator.mediaDevices.getUserMedia(CAPTURE),
+        navigator.mediaDevices.getUserMedia({ audio }),
         signal,
         (stream) => {
           this._stream = stream;
@@ -222,7 +238,9 @@ export class AgoraVoiceSession extends EventTarget {
       this._buildLocalAudio();
       if (this._options.microphoneMode === 'half-duplex')
         this._microphoneGateTimer = setInterval(() => this._refreshMicrophoneGate(), 100);
-      pc.addTransceiver(track, { direction: 'sendrecv', streams: [this._stream] });
+      const transceiverInit = { direction: 'sendrecv', streams: [this._stream] };
+      if (maxBitrate !== undefined) transceiverInit.sendEncodings = [{ maxBitrate }];
+      pc.addTransceiver(track, transceiverInit);
 
       step = 'MEDIA';
       await acquire(this._whip.connect({ signal, timeout: this._timeout }), signal);
@@ -530,6 +548,27 @@ export class AgoraVoiceSession extends EventTarget {
   /** Read the latest RTM snapshot synchronously from a transcriptchange listener. */
   getTranscriptSnapshot() {
     return this._transcriptMessages;
+  }
+
+  /**
+   * Add one base64 JPEG (at most 31 KiB of text) to the conversation over the live text
+   * connection. Resolves once the agent acknowledges it.
+   */
+  async sendImage(image) {
+    const result = this._transcriptSource?.sendImage
+      ? await this._transcriptSource.sendImage(image)
+      : 'unavailable';
+    if (result !== 'received')
+      throw Object.assign(
+        new AgoraVoiceError(
+          'IMAGE',
+          result === 'invalid'
+            ? 'The image is too large to send.'
+            : 'The agent did not acknowledge the image.',
+        ),
+        { reason: result },
+      );
+    return { received: true };
   }
 
   /** Text transport status is independent of audio and media state. */

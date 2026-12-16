@@ -3,10 +3,13 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { createAgoraVoiceSession } from '../src/voice.js';
 import { backend, connection, deferred, fakeRuntime, tick } from './helpers.js';
-import { getCallCopy } from '../examples/agent/pages/call/copy.js';
+import { copy } from '../examples/agent/pages/call/copy.js';
 import * as presentation from '../examples/agent/pages/call/presentation.js';
+import * as navigation from '../examples/agent/pages/call/navigation.js';
+import * as tools from '../examples/agent/pages/call/tools.js';
+import { createCaptionReader } from '../examples/agent/pages/call/captions.js';
 
-// Exercise the actual page handler with Ink's stricter native timer arguments.
+// Run the real page script. Only its imports are replaced.
 const source = (
   await readFile(new URL('../examples/agent/pages/call/index.ink', import.meta.url), 'utf8')
 )
@@ -14,503 +17,282 @@ const source = (
   .replace(/^\s*import[\s\S]*?;\n/gm, '')
   .replace('export default', 'return');
 
-test('orb taps dispatch real controls and dispose press feedback on unload', () => {
-  let id = 0;
-  const timers = new Map();
+function mount(overrides = {}) {
   const dependencies = {
     ...presentation,
-    getCallCopy,
-    configuration: { provider: 'shengwang' },
-    setTimeout(callback) {
-      timers.set(++id, callback);
-      return id;
-    },
-    clearTimeout(timer) {
-      assert.equal(typeof timer, 'number');
-      timers.delete(timer);
-    },
+    ...navigation,
+    ...tools,
+    copy,
+    createCaptionReader,
+    configuration: {},
+    wx: {},
+    createWorkerTranscripts: () => ({}),
+    ...overrides,
   };
   const page = new Function(...Object.keys(dependencies), source)(...Object.values(dependencies));
   page.setData = (patch) => Object.assign(page.data, patch);
-  let starts = 0;
-  page.connect = () => {
-    starts++;
+  return page;
+}
+
+const running = { lifecycle: 'running', media: 'connected', audio: 'running' };
+const flush = () => new Promise(setImmediate);
+
+/** A page with a scripted voice session. Time only moves when the test says so. */
+function open(t, { visionMode, configuration, ...overrides } = {}) {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: 1000 });
+  const call = {
+    starts: 0,
+    stops: 0,
+    images: [],
+    views: [],
+    state: { lifecycle: 'idle' },
+    text: { status: 'connected' },
+    snapshot: [],
   };
-  page.activateOrb();
-  assert.equal(starts, 1);
-  assert.equal(page.data.pressed, 'orb');
-  assert.equal(timers.size, 1);
-  const choices = [];
-  page.voice = {
-    setMicrophoneMuted(value) {
-      choices.push(value);
+  const service = {
+    createSession: async () => ({ id: 'call-1', ...(visionMode ? { visionMode } : {}) }),
+    updateView: async (packet) => {
+      call.views.push(packet);
+      return packet;
     },
-    stop() {},
+    findRoute: (request) => call.findRoute(request),
   };
-  Object.assign(page.data, { orbAction: 'mute', canControl: true, micMuted: false });
-  page.activateOrb();
-  assert.deepEqual(choices, [true]);
-  assert.equal(timers.size, 1);
-  const pending = [...timers.values()][0];
-  page.onUnload();
-  assert.equal(timers.size, 0);
-  page.setData = () => assert.fail('An unloaded page must not receive press feedback');
-  pending();
-  page.activateOrb();
-  assert.equal(starts, 1);
-});
-
-test('photo confirmation still works after swipes and rejects duplicate or unrelated input', () => {
-  let now = 1000;
-  const dependencies = {
-    ...presentation,
-    getCallCopy,
-    configuration: { provider: 'agora' },
-    Date: { now: () => now },
-  };
-  const page = new Function(...Object.keys(dependencies), source)(...Object.values(dependencies));
-  Object.assign(page.data, {
-    active: true,
-    canControl: true,
-    photoReady: true,
-    phase: 'listening',
-  });
-  const actions = [];
-  page.takePhoto = () => actions.push('photo');
-  page.resumeAudio = () => actions.push('resume');
-
-  function release(code) {
-    let prevented = false;
-    page.onKeyUp({ code, preventDefault: () => (prevented = true) });
-    return prevented;
-  }
-  assert.equal(release('GlobalHook'), false);
-  release('ArrowDown');
-  release('ArrowUp');
-  assert.deepEqual(actions, []);
-  assert.equal(release('Enter'), true);
-  page.activatePhotoControl();
-  page.activateOrb();
-  assert.deepEqual(actions, ['photo']);
-  now += 500;
-  page.activatePhotoControl();
-  release('Enter');
-  assert.deepEqual(actions, ['photo', 'photo']);
-  now += 500;
-  page.data.canResume = true;
-  release('Enter');
-  page.data.canResume = false;
-  page.activatePhotoControl();
-  assert.deepEqual(actions, ['photo', 'photo', 'resume']);
-  now += 500;
-  page.data.photoBusy = true;
-  release('Enter');
-  page.data.photoBusy = false;
-  page.pageHidden = true;
-  release('Enter');
-  page.activatePhotoControl();
-  page.onShow();
-  assert.deepEqual(actions, ['photo', 'photo', 'resume']);
-});
-
-test('the native viewfinder can cover the call and only a confirmed shot is sent', async () => {
-  const outputs = [];
-  let shot;
-  let captureSignal;
-  const dependencies = {
-    ...presentation,
-    getCallCopy,
-    configuration: { provider: 'agora' },
-    capturePhoto(signal) {
-      captureSignal = signal;
-      shot = Promise.withResolvers();
-      return shot.promise;
-    },
-  };
-  const page = new Function(...Object.keys(dependencies), source)(...Object.values(dependencies));
-  page.setData = (patch) => Object.assign(page.data, patch);
-  page.press = () => {};
-  page.data.canControl = true;
-  page.photoSessionId = 'call';
-  page.backend = { sendPhoto: async ({ image }) => outputs.push(image) };
-  const capture = page.takePhoto();
-  page.onHide();
-  assert.equal(captureSignal.aborted, false);
-  await page.takePhoto();
-  assert.deepEqual(outputs, []);
-  page.onShow();
-  shot.resolve('confirmed photo');
-  await capture;
-  assert.deepEqual(outputs, ['confirmed photo']);
-  assert.equal(page.data.photoStatus, 'Photo received. Ask your question.');
-
-  const cancel = page.takePhoto();
-  page.onHide();
-  shot.reject(new DOMException('The wearer dismissed the viewfinder.', 'AbortError'));
-  page.onShow();
-  await cancel;
-  assert.equal(page.data.photoStatus, 'Photo cancelled.');
-  assert.deepEqual(outputs, ['confirmed photo']);
-
-  for (const action of ['stop', 'onUnload']) {
-    page.photoSessionId = 'call';
-    const interrupted = page.takePhoto();
-    page.onHide();
-    page[action]();
-    assert.equal(captureSignal.aborted, true);
-    shot.resolve('late photo');
-    await interrupted;
-    page.onShow();
-    assert.deepEqual(outputs, ['confirmed photo']);
-  }
-});
-
-test('a late viewfinder result after the capture timeout is discarded', async () => {
-  const shot = Promise.withResolvers();
-  let timeout;
-  let captureSignal;
-  const dependencies = {
-    ...presentation,
-    getCallCopy,
-    configuration: { provider: 'agora' },
-    setTimeout(callback, milliseconds) {
-      assert.equal(milliseconds, 45000);
-      timeout = callback;
-      return 1;
-    },
-    clearTimeout: () => {},
-    capturePhoto(signal) {
-      captureSignal = signal;
-      return shot.promise;
-    },
-  };
-  const page = new Function(...Object.keys(dependencies), source)(...Object.values(dependencies));
-  page.setData = (patch) => Object.assign(page.data, patch);
-  page.press = () => {};
-  page.data.canControl = true;
-  page.photoSessionId = 'call';
-  page.backend = { sendPhoto: () => assert.fail('A timed-out photo must not be sent') };
-  const capture = page.takePhoto();
-  page.onHide();
-  timeout();
-  assert.ok(captureSignal.aborted);
-  page.onShow();
-  shot.resolve('late photo');
-  await capture;
-  assert.equal(page.data.photoStatus, 'Photo timed out. Try again.');
-  assert.equal(page.data.photoBusy, false);
-});
-
-test('the optional camera trial captures on confirmation before voice and labels each upload', async () => {
-  const events = [];
-  const captures = [];
-  const uploads = [];
-  const backend = {
-    async createSession() {
-      events.push('reserve');
-      return { id: 'same-call', captionMode: 'relay' };
-    },
-    async sendPhoto({ sessionId, image, capturePhase }) {
-      uploads.push([sessionId, image, capturePhase]);
-    },
-  };
-  const dependencies = {
-    ...presentation,
-    getCallCopy,
-    configuration: { provider: 'agora', photoFirstTrial: true },
-    createHttpVoiceBackend: () => backend,
-    setInterval: () => 23,
-    clearInterval: () => {},
-    capturePhoto: async () => {
-      events.push('camera');
-      const capture = Promise.withResolvers();
-      captures.push(capture);
-      const photo = await capture.promise;
-      events.push('camera released');
-      return photo;
-    },
-    createAgoraVoiceSession({ backend }) {
-      events.push('voice created');
-      const session = new EventTarget();
-      let state = { lifecycle: 'idle' };
-      session.getState = () => state;
-      session.start = async () => {
-        events.push('voice started');
-        state = { lifecycle: 'starting' };
-        session.dispatchEvent(new Event('statechange'));
-        await backend.createSession({});
-        state = { lifecycle: 'running', media: 'connected', audio: 'running' };
-        session.dispatchEvent(new Event('statechange'));
+  const page = mount({
+    ...(configuration ? { configuration } : {}),
+    createHttpVoiceBackend: () => service,
+    createAgoraVoiceSession(options) {
+      const voice = new EventTarget();
+      call.voice = voice;
+      call.tools = options.tools;
+      call.set = (state) => {
+        call.state = state;
+        voice.dispatchEvent(new Event('statechange'));
       };
-      session.stop = () => {};
-      return session;
+      call.say = (...messages) => {
+        call.snapshot = messages;
+        voice.dispatchEvent(new Event('transcriptchange'));
+      };
+      voice.getState = () => call.state;
+      voice.getAudioLevels = () => ({ local: -60, remote: -60 });
+      voice.getTranscripts = async () => [];
+      voice.getTranscriptSnapshot = () => call.snapshot;
+      voice.getTranscriptState = () => call.text;
+      voice.sendImage = async (image) => call.images.push(image);
+      voice.start = async () => {
+        call.starts++;
+        call.set({ lifecycle: 'starting' });
+        await call.connecting;
+        await options.backend.createSession({});
+        call.set(running);
+      };
+      voice.stop = async () => {
+        call.stops++;
+        call.set({ lifecycle: 'stopped' });
+      };
+      return voice;
     },
-  };
-  const page = new Function(...Object.keys(dependencies), source)(...Object.values(dependencies));
-  page.setData = (patch) => Object.assign(page.data, patch);
-  page.press = () => {};
-  page.refreshAudio = () => {};
-  page.pollCaptions = () => {};
+    ...overrides,
+  });
   page.onLoad();
   page.onShow();
-  page.onKeyUp({ code: 'GlobalHook' });
-  assert.deepEqual(events, []);
-
-  const opening = page.connect();
-  page.onKeyUp({ code: 'Enter', preventDefault: () => {} });
-  assert.deepEqual(events, ['camera']);
-  page.onHide();
-  captures[0].resolve('before');
-  await new Promise(setImmediate);
-  assert.deepEqual(events, ['camera', 'camera released']);
-  page.onShow();
-  await opening;
-  assert.deepEqual(events, [
-    'camera',
-    'camera released',
-    'voice created',
-    'voice started',
-    'reserve',
-  ]);
-  assert.deepEqual(uploads, [['same-call', 'before', 'before-call']]);
-  assert.equal(page.preCallImage, null);
-  assert.equal(page.data.photoStatus, 'Photo received. Ask your question.');
-
-  const during = page.takePhoto();
-  captures[1].resolve('during');
-  await during;
-  assert.deepEqual(uploads[1], ['same-call', 'during', 'during-call']);
-  page.onUnload();
-});
-
-test('leaving a pending pre-call trial clears any photo and never starts voice', async () => {
-  const capture = Promise.withResolvers();
-  const dependencies = {
-    ...presentation,
-    getCallCopy,
-    configuration: { provider: 'agora', photoFirstTrial: true },
-    capturePhoto: () => capture.promise,
-    createAgoraVoiceSession: () => assert.fail('voice should not be started'),
-  };
-  const page = new Function(...Object.keys(dependencies), source)(...Object.values(dependencies));
-  page.setData = (patch) => Object.assign(page.data, patch);
-  page.press = () => {};
-  const opening = page.connect();
-  page.onHide();
-  capture.resolve('discarded');
-  await new Promise(setImmediate);
-  assert.equal(page.preCallImage, 'discarded');
-  page.onUnload();
-  await opening;
-  assert.equal(page.preCallImage, null);
-});
-
-test('one explicit tap warms the embedded camera and uploads one photo', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
-  const shots = [];
-  const uploads = [];
-  const deps = {
-    ...presentation,
-    getCallCopy,
-    configuration: { provider: 'agora', cameraCapture: 'ink-camera' },
-    wx: {},
-    captureInkPhoto: () => {
-      const shot = Promise.withResolvers();
-      shots.push(shot);
-      return shot.promise;
+  t.after(() => page.onUnload());
+  const key = (code) => page.onKeyUp({ code, preventDefault() {} });
+  return {
+    call,
+    page,
+    key,
+    // Let the debounce after the previous press pass, then press.
+    tap: () => {
+      t.mock.timers.tick(600);
+      key('Enter');
     },
-    capturePhoto: () => assert.fail('The selected camera cannot silently fall back.'),
+    swipe: () => key('ArrowDown'),
+    // Captions reveal at reading speed, one clock tick at a time.
+    read: (ms) => {
+      for (let elapsed = 0; elapsed < ms; elapsed += 100) t.mock.timers.tick(100);
+    },
+    buttons: () => Object.keys(page.data.show),
   };
-  function createPage() {
-    const page = new Function(...Object.keys(deps), source)(...Object.values(deps));
-    page.setData = (patch) => Object.assign(page.data, patch);
-    page.press = () => {};
-    Object.assign(page.data, {
-      active: true,
-      canControl: true,
-      photoReady: true,
-      phase: 'listening',
-    });
-    page.photoSessionId = 'call';
-    page.backend = {
-      sendPhoto: async ({ sessionId, image, capturePhase }) =>
-        uploads.push([sessionId, image, capturePhase]),
-    };
-    return page;
+}
+
+test('one press on the Ready screen starts exactly one call', async (t) => {
+  const { call, page, key, buttons } = open(t);
+  assert.deepEqual(buttons(), ['start']);
+  assert.equal(page.data.title, 'Ready');
+  // Some hosts deliver a temple key and a tap for the same press.
+  key('Enter');
+  page.activate({ type: 'tap' });
+  page.selectStart();
+  await flush();
+  assert.equal(call.starts, 1);
+  assert.deepEqual(buttons(), ['photo', 'captions', 'end']);
+  assert.equal(page.data.controlFocus, 'photo');
+  assert.equal(page.data.title, 'Listening');
+});
+
+test('while connecting the only control is Cancel, and it ends the call', async (t) => {
+  const { call, page, tap, buttons } = open(t);
+  const connecting = (call.connecting = deferred()).promise;
+  call.connecting = connecting;
+  tap();
+  await flush();
+  assert.equal(page.data.phase, 'connecting');
+  assert.deepEqual(buttons(), ['end']);
+  assert.equal(page.data.controlFocus, 'end');
+  tap();
+  assert.equal(call.stops, 1);
+  await flush();
+  assert.deepEqual(buttons(), ['start']);
+  assert.equal(page.data.reviewAfterCall, false);
+});
+
+test('swipes move the cursor through the running controls and wrap', async (t) => {
+  const { page, tap, swipe, key } = open(t);
+  tap();
+  await flush();
+  const seen = [page.data.controlFocus];
+  for (let i = 0; i < 3; i++) {
+    swipe();
+    seen.push(page.data.controlFocus);
   }
-  const key = (page, code) => page.onKeyUp({ code, preventDefault() {} });
-  const page = createPage();
-  key(page, 'GlobalHook');
-  key(page, 'ArrowDown');
-  key(page, 'ArrowUp');
-  t.mock.timers.tick(1000);
-  assert.equal(page.data.cameraOpen, false);
-  assert.equal(shots.length, 0);
-  key(page, 'Enter');
-  page.activatePhotoControl();
+  assert.deepEqual(seen, ['photo', 'captions', 'end', 'photo']);
+  key('ArrowUp');
+  assert.equal(page.data.controlFocus, 'end');
+  assert.equal(page.data.swipeHint, true);
+});
+
+test('Take photo warms the camera, shrinks the photo and sends it once', async (t) => {
+  const shots = [];
+  const { call, page, tap, key } = open(t, {
+    captureInkPhoto: () => {
+      shots.push(deferred());
+      return shots.at(-1).promise;
+    },
+    // The glasses shrink the photo before it travels over Signaling.
+    encodeForSignaling: async (photo) => `small ${photo}`,
+  });
+  tap();
+  await flush();
+  tap();
   assert.equal(page.data.cameraOpen, true);
-  assert.equal(page.data.photoStatus, 'Taking photo…');
+  assert.equal(page.data.notice, 'Taking photo…');
+  assert.deepEqual(Object.keys(page.data.show), []);
+  // A second press during the warm-up does not take a second photo.
   t.mock.timers.tick(600);
-  key(page, 'Enter');
+  key('Enter');
   assert.equal(shots.length, 0);
   t.mock.timers.tick(100);
-  await new Promise(setImmediate);
+  await flush();
   assert.equal(shots.length, 1);
-  shots[0].resolve('confirmed WebP');
-  await new Promise(setImmediate);
-  assert.deepEqual(uploads, [['call', 'confirmed WebP', 'ink-camera']]);
+  shots[0].resolve('sign');
+  await flush();
+  assert.deepEqual(call.images, ['small sign']);
   assert.equal(page.data.cameraOpen, false);
-  assert.equal(page.data.photoStatus, 'Photo received. Ask your question.');
+  assert.equal(page.data.photoBusy, false);
+  assert.equal(page.data.notice, 'Photo received. Ask your question.');
+  // The notice clears by itself.
+  t.mock.timers.tick(4600);
+  assert.equal(page.data.notice, '');
 
-  for (const duringWarmup of [true, false]) {
-    for (const cancel of ['back', 'hide', 'stop', 'change session', 'timeout', 'unload']) {
-      const next = createPage();
-      const count = shots.length;
-      key(next, 'Enter');
-      if (!duringWarmup) {
-        t.mock.timers.tick(700);
-        await new Promise(setImmediate);
-        assert.equal(shots.length, count + 1);
-      }
-      if (cancel === 'back') key(next, 'Backspace');
-      if (cancel === 'hide') next.onHide();
-      if (cancel === 'stop') next.stop();
-      if (cancel === 'change session') next.photoSessionId = 'another';
-      if (cancel === 'timeout') t.mock.timers.tick(45000);
-      if (cancel === 'unload') next.onUnload();
-      t.mock.timers.tick(1000);
-      await new Promise(setImmediate);
-      if (duringWarmup) assert.equal(shots.length, count);
-      else shots.at(-1).resolve('discarded');
-      await new Promise(setImmediate);
-      assert.equal(uploads.length, 1);
-    }
+  for (const leave of ['hide', 'timeout', 'end']) {
+    tap();
+    t.mock.timers.tick(700);
+    await flush();
+    assert.equal(shots.length > 1 && page.data.cameraOpen, true, `${leave}: camera opened`);
+    if (leave === 'hide') page.onHide();
+    if (leave === 'timeout') t.mock.timers.tick(45000);
+    if (leave === 'end') page.stop();
+    shots.at(-1).resolve('late');
+    await flush();
+    assert.equal(call.images.length, 1, `${leave} discards the photo`);
+    assert.equal(page.data.cameraOpen, false);
+    assert.equal(page.data.photoBusy, false);
+    if (leave === 'timeout') assert.equal(page.data.notice, 'Photo timed out. Try again.');
+    if (leave === 'hide') page.onShow();
   }
 });
 
-test('one tap returns from old captions to live, and hangup keeps the transcript for review', async (t) => {
-  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
-  const voice = new EventTarget();
-  let state = { lifecycle: 'idle' };
-  voice.getState = () => state;
-  voice.start = async () => {};
-  voice.stop = () => {
-    state = { lifecycle: 'stopped' };
-    voice.dispatchEvent(new Event('statechange'));
-  };
-  const dependencies = {
-    ...presentation,
-    getCallCopy,
-    configuration: { provider: 'agora', cameraCapture: 'ink-camera' },
-    createAgoraVoiceSession: () => voice,
-  };
-  const page = new Function(...Object.keys(dependencies), source)(...Object.values(dependencies));
-  page.setData = (patch) => Object.assign(page.data, patch);
-  page.press = () => {};
-  const key = (code) => {
-    t.mock.timers.tick(650);
-    let consumed = false;
-    page.onKeyUp({ code, preventDefault: () => (consumed = true) });
-    return consumed;
-  };
-  await page.startVoice();
-  Object.assign(page.data, {
-    active: true,
-    canControl: true,
-    photoReady: true,
-    phase: 'listening',
+test('a photo that cannot be used tells the wearer why', async (t) => {
+  let failure = Object.assign(new Error('Photo is too dark.'), { code: 'PHOTO_DARK' });
+  const { call, page, tap } = open(t, {
+    captureInkPhoto: async () => 'frame',
+    encodeForSignaling: async () => {
+      throw failure;
+    },
   });
-  page.showCaptions(
-    [
-      {
-        id: 'assistant:1:0',
-        role: 'assistant',
-        text: 'First stop. ' + 'Next station. '.repeat(19),
-      },
-    ],
-    'live',
-  );
-  page.takePhoto = () => assert.fail('Browsing or returning to live must not take a photo');
-  assert.ok(page.data.captionTotal > 1);
-  const firstPage = page.data.captionPage;
-  assert.ok(key('ArrowDown'));
-  assert.equal(page.data.captionPage, firstPage);
-  assert.equal(page.data.controlFocus, 'captions');
-  assert.ok(key('Enter'));
-  assert.equal(page.data.readingCaptions, true);
-  key('ArrowUp');
-  const held = page.data.captionLines.join(' ');
-  page.showCaptions(
-    [{ id: 'assistant:2:0', role: 'assistant', text: 'Change at Sadang.' }],
-    'live',
-  );
-  assert.equal(page.data.captionLines.join(' '), held);
-  assert.ok(key('Enter'));
-  page.activateSelection();
-  assert.equal(page.data.readingCaptions, false);
-  assert.equal(page.data.controlFocus, 'captions');
-  assert.equal(page.data.captionPage, page.data.captionTotal);
-  assert.equal(page.data.captionFollowing, true);
-  assert.equal(page.data.captionLines.join(' '), 'Change at Sadang.');
-
-  page.showCaptions([{ id: 'user:3:0', role: 'user', text: 'Thank you.' }], 'live');
-  t.mock.timers.tick(2300);
-  page.renderCaptions(Date.now());
-  assert.equal(page.data.captionPage, page.data.captionTotal);
-  assert.match(page.data.captionLines.join(' '), /^Thank/);
-  assert.ok(key('ArrowDown'));
-  assert.equal(page.data.controlFocus, 'end');
-  assert.ok(key('Enter'));
-  assert.equal(page.data.reviewAfterCall, true);
-  assert.equal(page.data.controlFocus, 'start');
-  assert.ok(key('ArrowDown'));
-  assert.ok(key('Enter'));
-  assert.equal(page.data.readingCaptions, true);
-  assert.ok(key('ArrowUp'));
-  assert.ok(key('Enter'));
-  assert.equal(page.data.readingCaptions, false);
-  key('ArrowUp');
-  assert.ok(key('Enter'));
-  assert.equal(page.data.captionTotal, 0);
-  assert.equal(page.data.reviewAfterCall, false);
-  page.onUnload();
+  tap();
+  await flush();
+  const shoot = async () => {
+    tap();
+    t.mock.timers.tick(700);
+    await flush();
+    await flush();
+    return page.data.notice;
+  };
+  assert.equal(await shoot(), 'Photo is too dark. Try again.');
+  failure = new Error('Photos need a newer glasses system.');
+  assert.equal(await shoot(), 'Photos need a newer glasses system.');
+  failure = new Error('internal detail');
+  assert.equal(await shoot(), 'Could not take photo. Try again.');
+  // Photos travel over the live text connection. Without it the camera does not open.
+  call.text = { status: 'disconnected' };
+  tap();
+  assert.equal(page.data.notice, 'Photos unavailable right now. Try again.');
+  assert.equal(page.data.cameraOpen, false);
+  assert.deepEqual(call.images, []);
 });
 
-test('a rejected dark photo closes the viewfinder and leaves the same call ready to retry', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const dependencies = {
-    ...presentation,
-    getCallCopy,
-    configuration: { provider: 'agora', cameraCapture: 'ink-camera' },
-    wx: {},
-    captureInkPhoto: async () => 'dark fixture',
-  };
-  const page = new Function(...Object.keys(dependencies), source)(...Object.values(dependencies));
-  page.setData = (patch) => Object.assign(page.data, patch);
-  page.press = () => {};
-  Object.assign(page.data, {
-    active: true,
-    canControl: true,
-    photoReady: true,
-    phase: 'listening',
-  });
-  page.photoSessionId = 'call';
-  page.backend = {
-    async sendPhoto() {
-      throw Object.assign(new Error('Photo rejected'), { code: 'PHOTO_DARK' });
-    },
-  };
-  const photo = page.takePhoto();
-  t.mock.timers.tick(700);
-  await photo;
-  assert.equal(page.data.photoStatus, 'Photo is too dark. Try again.');
-  assert.equal(page.data.cameraOpen, false);
-  assert.equal(page.data.photoBusy, false);
-  assert.equal(page.photoSessionId, 'call');
-  const retry = page.takePhoto();
-  assert.equal(page.data.cameraOpen, true);
-  page.cancelPhoto();
-  await retry;
+test('captions can be read during the call and after it ends', async (t) => {
+  const { call, page, tap, swipe, read, buttons } = open(t);
+  tap();
+  await flush();
+  call.say(
+    { id: 'user:1:0', role: 'user', text: 'What does this sign say?', status: 'final' },
+    { id: 'assistant:1:0', role: 'assistant', text: 'Exit 5 is closed.', status: 'final' },
+  );
+  read(20000);
+  assert.equal(page.data.captionSpeaker, 'assistant');
+  assert.deepEqual(page.data.captionLines, ['Exit 5 is closed.']);
+
+  swipe();
+  tap();
+  assert.equal(page.data.readingCaptions, true);
+  assert.deepEqual(buttons(), ['back']);
+  page.onKeyUp({ code: 'ArrowUp', preventDefault() {} });
+  assert.deepEqual(page.data.captionLines, ['What does this sign say?']);
+  assert.equal(page.data.captionPage, 1);
+  tap();
+  assert.equal(page.data.readingCaptions, false);
+  assert.equal(page.data.controlFocus, 'captions');
+  assert.deepEqual(page.data.captionLines, ['Exit 5 is closed.']);
+
+  swipe();
+  tap();
+  await flush();
+  assert.equal(call.stops, 1);
+  assert.equal(page.data.reviewAfterCall, true);
+  assert.deepEqual(buttons(), ['start', 'captions']);
+  assert.equal(page.data.controlFocus, 'start');
+  tap();
+  await flush();
+  assert.equal(call.starts, 2);
+  assert.equal(page.data.captionPage, 0);
+  assert.equal(page.data.reviewAfterCall, false);
+});
+
+test('when the host pauses audio, the first control brings the sound back', async (t) => {
+  const { call, page, tap, buttons } = open(t, { visionMode: 'voice-only' });
+  tap();
+  await flush();
+  assert.deepEqual(buttons(), ['captions', 'end']);
+  let resumed = 0;
+  call.voice.resumeAudio = async () => resumed++;
+  call.set({ ...running, audio: 'suspended' });
+  assert.equal(page.data.title, 'Paused');
+  assert.deepEqual(buttons(), ['resume', 'captions', 'end']);
+  t.mock.timers.tick(600);
+  page.selectResume();
+  assert.equal(resumed, 1);
 });
 
 test('root Back releases a starting or running voice session before requesting host close', async (t) => {
@@ -521,50 +303,54 @@ test('root Back releases a starting or running voice session before requesting h
         waitForConnection: () => (phase === 'connecting' ? connected.promise : Promise.resolve()),
       });
       const stopResponse = deferred(),
-        photoResponse = deferred(),
-        pollResponse = deferred();
-      let photoSignal,
-        pollSignal,
+        photoResponse = deferred();
+      let photoStarted = false,
+        textClosed = false,
         closes = 0,
         stops = 0;
       const service = backend(runtime, {
         async createSession() {
-          return { id: 'reservation-1', whip: connection, captionMode: 'relay' };
+          return { id: 'reservation-1', whip: connection, rtm: {} };
         },
         async stopSession() {
           stops++;
           return stopResponse.promise;
         },
-        async sendPhoto({ signal }) {
-          photoSignal = signal;
-          return photoResponse.promise;
-        },
-        async getCaptions({ signal }) {
-          pollSignal = signal;
-          return pollResponse.promise;
-        },
       });
-      const deps = {
-        ...presentation,
-        getCallCopy,
+      const page = mount({
         createAgoraVoiceSession,
         createHttpVoiceBackend: () => service,
-        capturePhoto: async () => 'test photo',
-        configuration: { provider: 'agora' },
+        captureInkPhoto: async () => 'test photo',
+        encodeForSignaling: async () => 'small photo',
+        // Captions and photos share the Worker's live text connection.
+        createWorkerTranscripts: () => ({
+          connect({ onState }) {
+            onState({ status: 'connected' });
+            return {
+              ready: Promise.resolve(),
+              close: async () => {
+                textClosed = true;
+              },
+              sendImage() {
+                photoStarted = true;
+                return photoResponse.promise;
+              },
+            };
+          },
+        }),
+        // Skip the camera warm-up.
+        setTimeout: (callback, ms, ...rest) => setTimeout(callback, ms === 700 ? 0 : ms, ...rest),
         window: {
           close() {
             closes++;
           },
         },
-      };
-      const page = new Function(...Object.keys(deps), source)(...Object.values(deps));
-      page.setData = (patch) => Object.assign(page.data, patch);
+      });
       page.onLoad();
       t.after(() => {
         stopResponse.resolve({ stopped: true });
         connected.resolve();
-        pollResponse.resolve({ messages: [], revision: 0 });
-        photoResponse.resolve({});
+        photoResponse.resolve('unavailable');
         page.onUnload();
       });
       const opening = page.connect();
@@ -574,8 +360,8 @@ test('root Back releases a starting or running voice session before requesting h
       else {
         await opening;
         upload = page.takePhoto();
-        await tick();
-        assert.ok(photoSignal && pollSignal);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        assert.ok(photoStarted);
       }
       const key = (code) => {
         let consumed = false;
@@ -592,13 +378,11 @@ test('root Back releases a starting or running voice session before requesting h
       assert.equal(key('Backspace'), true);
       assert.equal(key('Enter'), true);
       if (upload) {
-        assert.ok(photoSignal.aborted);
-        assert.ok(pollSignal.aborted);
-        photoResponse.resolve({});
-        pollResponse.resolve({ revision: 1, messages: [] });
+        // A receipt that arrives after the wearer left must not announce success.
+        photoResponse.resolve('received');
         await upload;
-        assert.doesNotMatch(page.data.photoStatus, /Photo received/);
-        assert.equal(page.captionRetry, null);
+        assert.doesNotMatch(page.data.notice, /Photo received/);
+        assert.ok(textClosed);
       }
       await tick();
       assert.equal(runtime.whips[0].peerConnection.connectionState, 'closed');
@@ -620,145 +404,121 @@ test('root Back releases a starting or running voice session before requesting h
   }
 });
 
-test('idle and ended review use system Back, and a host without window.close still releases the call', async () => {
-  let closes = 0,
-    stops = 0;
-  const deps = {
-    ...presentation,
-    getCallCopy,
-    configuration: { provider: 'agora' },
-    window: { close: () => closes++ },
-  };
-  const page = new Function(...Object.keys(deps), source)(...Object.values(deps));
-  page.setData = (patch) => Object.assign(page.data, patch);
+test('an idle page leaves Back to the system', async (t) => {
+  const { page } = open(t);
   let prevented = 0;
-  const key = () => page.onKeyUp({ code: 'Backspace', preventDefault: () => prevented++ });
-  key();
-  page.reader = presentation.createCaptionReader();
-  Object.assign(page.data, { readingCaptions: true, reviewAfterCall: true });
-  key();
+  page.onKeyUp({ code: 'Backspace', preventDefault: () => prevented++ });
   assert.equal(prevented, 0);
-  assert.equal(closes, 0);
-  delete deps.window.close;
-  Object.assign(page.data, { active: true, readingCaptions: false, reviewAfterCall: false });
-  page.voice = { stop: () => stops++ };
-  key();
-  page.onUnload();
-  await tick();
-  assert.equal(prevented, 0);
-  assert.equal(stops, 1);
-  assert.equal(closes, 0);
+  assert.equal(page.data.closing, false);
 });
 
-test('Gemini reservations expose the right controls and seal each live view on stop, background, disconnect or exit', async (t) => {
-  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: 1000 });
-  let mode = 'voice-only';
-  let state, voice;
-  const views = [];
-  const updates = [];
-  const backend = {
-    createSession: async () => ({ id: 'glasses', visionMode: mode, captionMode: 'unavailable' }),
-    updateView: async (packet) => updates.push(packet),
-  };
-  const dependencies = {
-    ...presentation,
-    getCallCopy,
-    configuration: { provider: 'agora' },
-    wx: {},
+// The Gemini Live profile is kept but has not been run on the glasses.
+test('a Live view reservation offers Live view and closes the camera on every exit', async (t) => {
+  const streams = [];
+  const { call, page, tap, buttons } = open(t, {
+    visionMode: 'live',
     streamLiveView: async (view) => {
-      views.push(view);
+      streams.push(view);
     },
-    createHttpVoiceBackend: () => backend,
-    createAgoraVoiceSession({ backend }) {
-      voice = new EventTarget();
-      state = { lifecycle: 'idle' };
-      voice.getState = () => state;
-      voice.getTranscripts = async () => [];
-      voice.start = async () => {
-        await backend.createSession({});
-        state = { lifecycle: 'running', media: 'connected', audio: 'running' };
-        voice.dispatchEvent(new Event('statechange'));
-      };
-      voice.stop = async () => {};
-      return voice;
-    },
-  };
-  const page = new Function(...Object.keys(dependencies), source)(...Object.values(dependencies));
-  page.setData = (patch) => Object.assign(page.data, patch);
-  page.refreshAudio = () => {};
-  page.onLoad();
-  page.onShow();
-  await page.connect();
-  const tap = () => {
-    t.mock.timers.tick(600);
-    page.onKeyUp({ code: 'Enter', preventDefault() {} });
-  };
-  const swipe = () => page.onKeyUp({ code: 'ArrowDown', preventDefault() {} });
-  assert.equal(page.data.controlFocus, 'captions');
-  swipe();
-  assert.equal(page.data.controlFocus, 'end');
-  swipe();
-  assert.equal(page.data.controlFocus, 'captions');
+  });
   tap();
-  assert.equal(page.data.readingCaptions, true);
-  assert.equal(views.length, 0);
-
-  mode = 'live';
-  await page.startVoice();
-  assert.equal(page.data.controlFocus, 'photo');
-  assert.equal(views.length, 0);
-  tap();
-  assert.equal(page.data.viewState, 'starting');
-  assert.equal(page.data.viewPreview, true);
-  await views[0].send(1, 'same-frame');
-  views[0].onReceived();
-  assert.equal(page.data.viewState, 'on');
-  swipe();
-  tap();
-  assert.equal(page.data.readingCaptions, true);
-  assert.equal(views[0].signal.aborted, false);
-  tap();
-  page.activateSelection('photo');
-  t.mock.timers.tick(600);
-  page.data.speakerMuted = true;
-  page.toggleSpeaker = () => assert.fail('The camera must turn off before restoring sound');
-  page.selectPhoto();
-  page.data.speakerMuted = false;
-  assert.equal(views[0].signal.aborted, true);
-  assert.equal(page.data.viewState, 'off');
-  assert.equal(page.data.viewPreview, false);
-
-  for (const stop of ['hide', 'disconnect', 'timeout', 'unload']) {
-    t.mock.timers.tick(600);
-    page.selectPhoto();
-    assert.equal(page.data.viewState, 'starting');
-    const view = views.at(-1);
-    switch (stop) {
-      case 'hide':
-        page.onHide();
-        page.onShow();
-        break;
-      case 'disconnect':
-        state.media = 'disconnected';
-        voice.dispatchEvent(new Event('statechange'));
-        state.media = 'connected';
-        voice.dispatchEvent(new Event('statechange'));
-        break;
-      case 'timeout':
-        t.mock.timers.tick(18000);
-        assert.match(page.data.photoStatus, /timed out/);
-        break;
-      case 'unload':
-        page.onUnload();
-        break;
-    }
-    assert.equal(view.signal.aborted, true);
+  await flush();
+  assert.deepEqual(buttons(), ['photo', 'captions', 'end']);
+  for (const leave of ['camera off', 'hide', 'disconnect', 'timeout', 'end']) {
+    tap();
+    const view = streams.at(-1);
+    assert.equal(page.data.viewState, 'starting', leave);
+    await view.send(1, 'frame');
     view.onReceived();
-    if (stop !== 'unload') assert.equal(page.data.viewState, 'off');
+    assert.equal(page.data.viewState, 'on');
+    if (leave === 'camera off') tap();
+    if (leave === 'hide') page.onHide();
+    if (leave === 'disconnect') call.set({ ...running, media: 'disconnected' });
+    if (leave === 'timeout') t.mock.timers.tick(18000);
+    if (leave === 'end') page.stop();
+    assert.equal(view.signal.aborted, true, leave);
+    assert.equal(page.data.viewState, 'off');
+    await flush();
+    // Sequence zero tells the backend to drop the last frame.
+    assert.equal(call.views.at(-1).sequence, 0);
+    if (leave === 'hide') page.onShow();
+    if (leave === 'disconnect') call.set(running);
+    if (leave === 'timeout') assert.equal(page.data.notice, 'Live view timed out. Try again.');
   }
-  assert.deepEqual(
-    updates.filter(({ sequence }) => sequence === 0).map(({ epoch }) => epoch),
-    [1, 2, 3, 4, 5],
-  );
-  assert.equal(updates[0].signal.aborted, true);
+});
+
+test('walking directions share the lens with captions until the wearer stops them', async (t) => {
+  const route = {
+    destination: { name: 'Deoksugung Palace' },
+    distanceMeters: 400,
+    durationSeconds: 300,
+    points: [
+      [37.5759, 126.9769],
+      [37.5777, 126.9769],
+      [37.5795, 126.9769],
+    ],
+    steps: [
+      { instruction: 'Walk north.', distanceMeters: 200, turn: 'straight', at: 0 },
+      { instruction: 'Turn left onto Sajik-ro.', distanceMeters: 200, turn: 'left', at: 1 },
+    ],
+    map: { tileURL: 'https://tiles.test/{z}/{x}/{y}.pbf' },
+  };
+  const { call, page, tap, read, buttons } = open(t, {
+    configuration: {
+      directions: true,
+      directionsStart: { latitude: 37.5759, longitude: 126.9769 },
+    },
+  });
+  const requests = [];
+  call.findRoute = async (request) => {
+    requests.push(request);
+    return route;
+  };
+  tap();
+  await flush();
+  const [showRoute, stopRoute] = call.tools;
+  const { signal } = new AbortController();
+  const summary = await showRoute.execute({ destination: 'Deoksugung Palace' }, { signal });
+  assert.equal(requests[0].sessionId, 'call-1');
+  assert.deepEqual(requests[0].origin, { latitude: 37.5759, longitude: 126.9769 });
+  assert.deepEqual(summary.firstSteps, ['Turn left onto Sajik-ro.']);
+  assert.equal(page.data.routeShown, true);
+  assert.deepEqual(buttons(), ['photo', 'captions', 'route', 'end']);
+  assert.deepEqual([page.data.navTurn, page.data.navDistance], ['left', '200 m']);
+
+  // The demonstration walks the route: six metres a second by default.
+  t.mock.timers.tick(10000);
+  assert.equal(page.data.navDistance, '140 m');
+  assert.ok(page.data.navPercent > 10 && page.data.routeLatitude > 37.5759);
+  // A question during the walk appears beside the map and does not remove it.
+  call.say({ id: 'user:1:0', role: 'user', text: 'Is the palace open today?', status: 'final' });
+  read(8000);
+  assert.equal(page.data.routeShown, true);
+  assert.deepEqual(page.data.captionLines, ['Is the palace open today?']);
+
+  t.mock.timers.tick(600);
+  page.selectRoute();
+  assert.equal(page.data.routeShown, false);
+  assert.deepEqual(buttons(), ['photo', 'captions', 'end']);
+
+  // A route that arrives after Stop route does not reopen the map.
+  const slow = deferred();
+  call.findRoute = () => slow.promise;
+  const late = showRoute.execute({ destination: 'Seoul Station' }, { signal });
+  await flush();
+  assert.deepEqual(stopRoute.execute(), { stopped: true });
+  slow.resolve(route);
+  await late;
+  assert.equal(page.data.routeShown, false);
+
+  // Arrival closes the view after a few seconds, and so does the end of the call.
+  call.findRoute = async () => route;
+  await showRoute.execute({ destination: 'Deoksugung Palace' }, { signal });
+  t.mock.timers.tick(66000);
+  assert.equal(page.data.navText, 'You have arrived');
+  t.mock.timers.tick(9000);
+  assert.equal(page.data.routeShown, false);
+  await showRoute.execute({ destination: 'Deoksugung Palace' }, { signal });
+  page.stop();
+  assert.equal(page.data.routeShown, false);
 });

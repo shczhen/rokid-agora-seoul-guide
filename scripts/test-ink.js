@@ -250,7 +250,13 @@ try {
     console.log('Green-only call controls', controls.result.value);
     if (process.env.INK_RECIPE_DIR) {
       const { captureRecipeScreenshots } = await import('./recipe-screenshots.js');
-      await captureRecipeScreenshots(call, process.env.INK_RECIPE_DIR);
+      // INK_RECIPE_SET: 'gemini-live' (default) or 'seoul-guide'. INK_RECIPE_ONLY: '03,05' to limit.
+      await captureRecipeScreenshots(
+        call,
+        process.env.INK_RECIPE_DIR,
+        process.env.INK_RECIPE_SET || 'gemini-live',
+        process.env.INK_RECIPE_ONLY?.split(','),
+      );
     }
   }
 } finally {

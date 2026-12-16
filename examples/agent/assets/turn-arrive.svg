@@ -3,9 +3,10 @@
   viewBox="0 0 24 24"
   fill="none"
   stroke="#fff"
-  stroke-width="1.7"
+  stroke-width="2.6"
   stroke-linecap="round"
   stroke-linejoin="round"
 >
-  <path d="M3 10c5-4 13-4 18 0v5l-5-1v-3a14 14 0 0 0-8 0v3l-5 1z" />
+  <path d="M12 22s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 15.800 12 22 12 22z" />
+  <circle cx="12" cy="10.5" r="2.2" />
 </svg>

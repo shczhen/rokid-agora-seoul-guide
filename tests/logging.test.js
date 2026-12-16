@@ -1,11 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import {
-  createDiagnosticLogger,
-  errorInfo,
-  redactDiagnostics,
-} from '../examples/server/logging.js';
+import { createDiagnosticLogger, errorInfo } from '../examples/server/logging.js';
 import { createSessionService } from '../examples/server/sessions.js';
 import { bearerAuthorizer, createVoiceHandler } from '../examples/server/http.js';
 import { createAgoraAgentFactory } from '../examples/server/agora.js';
@@ -15,11 +11,13 @@ test('diagnostic logs redact credentials and tolerate a failed sink', () => {
   createDiagnosticLogger((line) => lines.push(line))('test', {
     channel: 'test-channel',
     token: 'private-token',
+    image: 'private-image',
     nested: { Authorization: 'Bearer private-auth', appCertificate: 'private-certificate' },
   });
   const logged = JSON.parse(lines[0]);
   assert.equal(logged.channel, 'test-channel');
   assert.equal(logged.token, '[REDACTED]');
+  assert.equal(logged.image, '[REDACTED]');
   assert(!lines[0].includes('private-'));
   assert.doesNotThrow(() =>
     createDiagnosticLogger(() => {
@@ -100,126 +98,92 @@ test('HTTP diagnostics log correlated response errors without headers or query s
   assert(!JSON.stringify(lines).includes('private-'));
 });
 
-test('cloud lifecycle diagnostics include the returned agent ID and matching channel', async (t) => {
-  const lines = [];
-  t.mock.method(globalThis, 'fetch', async () => Response.json({ agent_id: 'test-cloud-agent' }));
+function testAgent(lines) {
   const factory = createAgoraAgentFactory({
     appId: '1'.repeat(32),
     certificate: '2'.repeat(32),
-    pipelineId: 'test-pipeline',
     log: createDiagnosticLogger((line) => lines.push(JSON.parse(line))),
   });
-  const agent = factory({
+  return factory({
     sessionId: 'test-session',
     channel: 'test-channel',
     uid: 'test-user',
     botUid: 'test-bot',
     maxDurationSeconds: 60,
   });
+}
+
+test('cloud logs keep IDs, status and duration without join credentials or bodies', async (t) => {
+  const lines = [];
+  let sentToken;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (!new URL(url).pathname.endsWith('/join')) return Response.json({});
+    sentToken = JSON.parse(options.body).properties.token;
+    return Response.json({ agent_id: 'test-cloud-agent', detail: 'private-response' });
+  });
+  const agent = testAgent(lines);
   await agent.start();
   await agent.stop();
   assert.deepEqual(
     lines.map((line) => line.event),
-    [
-      'agent.starting',
-      'agent.http_request',
-      'agent.start_response',
-      'agent.started',
-      'agent.stopping',
-      'agent.stopped',
-    ],
+    ['agent.starting', 'agent.started', 'agent.stopping', 'agent.stopped'],
   );
-  const started = lines.find((line) => line.event === 'agent.started');
+  const started = lines[1];
+  assert.equal(started.sessionId, 'test-session');
   assert.equal(started.agentId, 'test-cloud-agent');
   assert.equal(started.channel, 'test-channel');
   assert.equal(started.uid, 'test-user');
   assert.equal(started.botUid, 'test-bot');
-  const request = lines.find((line) => line.event === 'agent.http_request');
-  assert.match(request.url, /\/api\/conversational-ai-agent\/v2\/projects\/1{32}\/join$/);
-  assert.equal(request.method, 'POST');
-  assert.equal(request.body.name, 'aiui-test-session');
-  assert.equal(request.body.properties.token, '[REDACTED]');
-  assert.equal(request.body.appid, undefined);
-  const response = lines.find((line) => line.event === 'agent.start_response');
-  assert.equal(response.status, 200);
-  assert.deepEqual(response.body, { agent_id: 'test-cloud-agent' });
-  assert(!JSON.stringify(lines).includes('agora token='));
-  assert(!JSON.stringify(lines).includes('2'.repeat(32)));
+  assert.equal(started.status, 200);
+  assert.ok(started.durationMs >= 0);
+  assert.ok(sentToken);
+  const logged = JSON.stringify(lines);
+  for (const value of [
+    sentToken,
+    'agora token=',
+    '2'.repeat(32),
+    'private-response',
+    'system_messages',
+  ])
+    assert.ok(!logged.includes(value));
 });
 
-test('diagnostic values redact credentials embedded in upstream message strings', () => {
-  const safe = redactDiagnostics(
-    {
-      reason: 'Denied',
-      detail: 'private-certificate Bearer private-auth agora token=private-auth',
-      token: 'private-response-token',
-    },
-    ['private-certificate', 'private-auth'],
-  );
-  assert.equal(safe.reason, 'Denied');
-  assert(!JSON.stringify(safe).includes('private-'));
-});
-
-test('cloud error diagnostics preserve the actual HTTP status and redacted response body', async (t) => {
+test('cloud errors keep the HTTP status without echoing the response', async (t) => {
   const lines = [];
   let sentToken;
   t.mock.method(globalThis, 'fetch', async (_url, options) => {
     sentToken = JSON.parse(options.body).properties.token;
     return Response.json(
-      {
-        reason: 'TEST_REJECTED',
-        detail: `Rejected ${options.headers.Authorization}`,
-        token: 'private-response-token',
-      },
+      { detail: `Rejected ${sentToken} private-response`, token: 'private-response-token' },
       { status: 401 },
     );
   });
-  const factory = createAgoraAgentFactory({
-    appId: '1'.repeat(32),
-    certificate: '2'.repeat(32),
-    pipelineId: 'test-pipeline',
-    log: createDiagnosticLogger((line) => lines.push(JSON.parse(line))),
-  });
-  const agent = factory({
-    sessionId: 'failed-session',
-    channel: 'test-channel',
-    uid: 'user',
-    botUid: 'bot',
-    maxDurationSeconds: 60,
-  });
-  await assert.rejects(agent.start(), { statusCode: 401 });
-  const response = lines.find((line) => line.event === 'agent.start_response');
-  assert.equal(response.status, 401);
-  assert.equal(response.responseReceived, true);
-  assert.equal(response.body.reason, 'TEST_REJECTED');
-  assert(!JSON.stringify(lines).includes('private-response-token'));
+  await assert.rejects(testAgent(lines).start(), { statusCode: 401 });
+  const failed = lines.find((line) => line.event === 'agent.start_failed');
+  assert.equal(failed.upstreamStatus, 401);
+  assert.ok(failed.durationMs >= 0);
+  assert.ok(sentToken);
+  assert(!JSON.stringify(lines).includes('private-'));
   assert(!JSON.stringify(lines).includes(sentToken));
 });
 
-test('transport failure diagnostics capture the native cause and distinguish a missing response', async (t) => {
+test('a successful response without an agent ID reports the status and failure reason', async (t) => {
   const lines = [];
-  t.mock.method(globalThis, 'fetch', async () => {
-    throw new TypeError('fetch failed', { cause: { code: 'UND_ERR_CONNECT_TIMEOUT' } });
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ detail: 'private-response' }));
+  await assert.rejects(testAgent(lines).start(), /agent ID/);
+  const failed = lines.find((line) => line.event === 'agent.start_failed');
+  assert.equal(failed.upstreamStatus, 200);
+  assert.equal(failed.errorSummary, 'Cloud response has no agent ID.');
+  assert(!JSON.stringify(lines).includes('private-response'));
+});
+
+test('transport errors keep the native cause when available without logging the message', () => {
+  const error = new TypeError('fetch failed: private-message', {
+    cause: { code: 'UND_ERR_CONNECT_TIMEOUT' },
   });
-  const factory = createAgoraAgentFactory({
-    appId: '1'.repeat(32),
-    certificate: '2'.repeat(32),
-    pipelineId: 'test-pipeline',
-    log: createDiagnosticLogger((line) => lines.push(JSON.parse(line))),
-  });
-  const agent = factory({
-    sessionId: 'failed-session',
-    channel: 'test-channel',
-    uid: 'user',
-    botUid: 'bot',
-    maxDurationSeconds: 60,
-  });
-  await assert.rejects(agent.start());
-  const transport = lines.find((line) => line.event === 'agent.transport_failed');
-  assert.equal(transport.causeCode, 'UND_ERR_CONNECT_TIMEOUT');
-  assert.equal(transport.responseReceived, false);
-  const response = lines.find((line) => line.event === 'agent.start_response');
-  assert.equal(response.status, null);
-  assert.equal(response.body, null);
-  assert.equal(response.responseReceived, false);
+  const info = errorInfo(error);
+  assert.equal(info.causeCode, 'UND_ERR_CONNECT_TIMEOUT');
+  assert.equal(info.upstreamStatus, undefined);
+  assert.match(info.errorSummary, /before an HTTP response/);
+  assert(!JSON.stringify(info).includes('private-message'));
 });

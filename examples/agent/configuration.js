@@ -1,21 +1,18 @@
-// Copy this template to configuration.local.js and configure the glasses package.
-// Never put AGORA_APP_CERTIFICATE or cloud vendor API keys in this agent.
+// Copy this template to configuration.local.js and fill in the two marked values.
+// Never put AGORA_APP_CERTIFICATE or cloud vendor API keys in the glasses app.
 export default {
-  // 'agora': English / Agora Cloud. 'shengwang': Chinese / 声网 Cloud.
-  // UI only; configure the matching service in your backend.
-  provider: 'agora',
+  // The address of the backend, as the glasses reach it.
   backendURL: 'http://YOUR_LAN_SERVER_IP:8787',
-  // Enable after the backend sets VOICE_TOOLS_PUBLIC_URL. Actions are defined in pages/call/tools.js.
-  localTools: false,
-  // Compare the same camera capture before and during a voice call.
-  photoFirstTrial: false,
-  // Select 'image-capture' for the older Web ImageCapture path.
-  cameraCapture: 'ink-camera',
-  // Use a host with echo cancellation or headphones. Otherwise use 'half-duplex'.
-  microphoneMode: 'full-duplex',
   async authorization() {
-    // Replace this with the same token as BACKEND_API_TOKEN in examples/server/.env.
-    // For production, return a short-lived credential from your user login flow.
+    // The same token as BACKEND_API_TOKEN in examples/server/.env.
     return 'Bearer REPLACE_WITH_BACKEND_API_TOKEN';
   },
+  // Microphone uplink. 'low-bandwidth' is 24 kb/s. Also: 'ultralow-bandwidth', 'default'.
+  audioProfile: 'low-bandwidth',
+  // Optional. Walking directions with a map on the lens. A demonstration: every route starts at
+  // directionsStart (Gwanghwamun Square) and the app walks it for you, directionsWalkSpeed metres
+  // a second. Enable after the backend sets VOICE_TOOLS_PUBLIC_URL.
+  directions: false,
+  directionsStart: { latitude: 37.5759, longitude: 126.9769 },
+  directionsWalkSpeed: 6,
 };

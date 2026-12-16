@@ -2,6 +2,8 @@ import { AgoraVoiceError, acquire, checkSignal, positiveMilliseconds } from './e
 import { transcriptSnapshot } from './transcripts.js';
 
 const FRAME_LIMIT = 64 * 1024;
+// One RTM user message holds 32 KiB, including the JSON envelope.
+const IMAGE_LIMIT = 31 * 1024;
 const textError = () =>
   new AgoraVoiceError('TRANSCRIPTS', 'Live conversation text is unavailable.');
 
@@ -118,6 +120,7 @@ export function createAgoraRtmTranscripts({ RTM, timeout } = {}) {
       let closing;
       let timer;
       let renewal;
+      let upload;
       const state = (status) => {
         if (!closed) onState({ status, error: status === 'failed' ? textError() : null });
       };
@@ -145,6 +148,7 @@ export function createAgoraRtmTranscripts({ RTM, timeout } = {}) {
         signal?.removeEventListener('abort', abort);
         controller.abort();
         for (const remove of listeners.splice(0)) remove();
+        upload?.finish('unavailable');
         // The official RTM logout also cancels a pending login/reconnect.
         closing = Promise.resolve()
           .then(() => client.logout())
@@ -170,6 +174,15 @@ export function createAgoraRtmTranscripts({ RTM, timeout } = {}) {
             data = decoder.decode(data);
           }
           const message = JSON.parse(data);
+          if (message.module === 'context') {
+            // The agent confirms or rejects one uploaded image by its uuid.
+            if (upload && ['message.info', 'message.error'].includes(message.object)) {
+              const detail = JSON.parse(message.message);
+              if (detail.uuid === upload.uuid)
+                upload.finish(message.object === 'message.info' ? 'received' : 'rejected');
+            }
+            return;
+          }
           if (
             message.object === 'user.transcription' &&
             message.user_id != null &&
@@ -256,7 +269,37 @@ export function createAgoraRtmTranscripts({ RTM, timeout } = {}) {
           if (timer != null) clearTimeout(timer);
         }
       })();
-      return Object.freeze({ ready, close });
+      /** Add one base64 JPEG to the conversation. Resolves after the agent acknowledges it. */
+      function sendImage(image, { timeout: receipt = 12000 } = {}) {
+        if (typeof image !== 'string' || !image || image.length > IMAGE_LIMIT)
+          return Promise.resolve('invalid');
+        if (closed) return Promise.resolve('unavailable');
+        // The newest photo wins. The wearer may retake while an older receipt is pending.
+        upload?.finish('unavailable');
+        const uuid = crypto.randomUUID();
+        return new Promise((resolve) => {
+          const finish = (result) => {
+            if (upload?.uuid !== uuid) return;
+            clearTimeout(wait);
+            upload = undefined;
+            resolve(result);
+          };
+          const wait = setTimeout(() => finish('timeout'), receipt);
+          upload = { uuid, finish };
+          Promise.resolve(ready)
+            .then(() => {
+              // Closed, timed out or replaced while RTM was still connecting.
+              if (closed || upload?.uuid !== uuid) return;
+              return client.publish(
+                connection.agentUserId,
+                JSON.stringify({ uuid, image_url: '', image_base64: image }),
+                { channelType: 'USER', customType: 'image.upload' },
+              );
+            })
+            .catch(() => finish('unavailable'));
+        });
+      }
+      return Object.freeze({ ready, close, sendImage });
     },
   });
 }

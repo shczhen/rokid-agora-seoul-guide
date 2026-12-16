@@ -8,11 +8,7 @@ import accessToken from 'agora-token/src/AccessToken2.js';
 import { createSessionService, participantUids } from '../examples/server/sessions.js';
 import { createVoiceHandler, bearerAuthorizer } from '../examples/server/http.js';
 import { createAgoraAgentFactory } from '../examples/server/agora.js';
-import {
-  guideInstructions,
-  seoulGuideGreeting,
-  seoulGuideInstructions,
-} from '../examples/server/seoul-guide-prompt.js';
+import { guideInstructions, seoulGuideGreeting } from '../examples/server/seoul-guide-prompt.js';
 import { createWhipToken } from '../examples/server/token.js';
 import { createHttpVoiceBackend, createAgoraVoiceSession } from '../src/index.js';
 import { deferred, fakeRuntime, tick } from './helpers.js';
@@ -236,306 +232,6 @@ test('business API requires authentication, checks CORS and rejects untyped payl
   );
 });
 
-test('live captions deliver partial and final text with isolated revisions and no history polling', async (t) => {
-  let callbacks;
-  let connection;
-  let closed = 0;
-  const { store } = service({
-    captionBrowser: {
-      subscribe(account, observer) {
-        connection = account;
-        callbacks = observer;
-        return { ready: Promise.resolve(), close: () => closed++ };
-      },
-    },
-  });
-  t.after(() => store.close());
-  const base = await listen(
-    t,
-    createVoiceHandler({ service: store, authorize: bearerAuthorizer(demoToken) }),
-  );
-  const headers = { Authorization: `Bearer ${demoToken}`, 'Content-Type': 'application/json' };
-  const response = await fetch(base + '/voice/sessions', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ captionMode: 'relay' }),
-  });
-  assert.equal(response.status, 201);
-  const session = await response.json();
-  assert.equal(session.captionMode, 'relay');
-  assert.equal(connection.userId, session.rtm.userId);
-  assert.equal(connection.channel, session.rtm.channel);
-  assert.ok(connection.token());
-  const route = `${base}/voice/sessions/${session.id}/captions`;
-  const request = (after) => fetch(route + '?after=' + after, { method: 'POST', headers });
-  for (const after of ['-1', '1.5', 'wrong', '9999999999999999', '0&after=1'])
-    assert.equal((await request(after)).status, 400);
-  assert.equal((await fetch(route + '?after=0', { method: 'POST' })).status, 401);
-  await assert.rejects(store.getLiveCaptions(session.id, 'other', 0), { status: 404 });
-  const state = store.getLiveCaptions(session.id, 'demo-user', 0);
-  callbacks.onState({ status: 'connected' });
-  assert.deepEqual(await state, { revision: 1, status: 'connected', messages: [] });
-  const update = request(1);
-  const entry = { id: 'user:0', role: 'user', text: 'Live', status: 'in-progress' };
-  callbacks.onUpdate([entry]);
-  const partial = await (await update).json();
-  assert.equal(partial.revision, 2);
-  assert.deepEqual(partial.messages, [{ ...entry, interrupted: false }]);
-  const next = store.getLiveCaptions(session.id, 'demo-user', partial.revision);
-  callbacks.onUpdate([{ ...entry, text: 'Live music', status: 'final' }]);
-  assert.equal((await next).messages[0].text, 'Live music');
-  assert.equal((await (await request(0)).json()).revision, 3);
-  const pending = assert.rejects(store.getLiveCaptions(session.id, 'demo-user', 3), {
-    status: 410,
-  });
-  await store.stopSession(session.id, 'demo-user');
-  await pending;
-  assert.equal(closed, 1);
-  assert.throws(() => connection.token(), { status: 410 });
-});
-
-test('photo HTTP routes bind an active relay to its owner and acknowledge one image at a time', async (t) => {
-  const sent = deferred();
-  const ack = deferred();
-  const { store } = service({
-    captionBrowser: {
-      subscribe(account, observer) {
-        observer.onState('connected');
-        return {
-          ready: Promise.resolve(),
-          close: async () => {},
-          async sendPhoto(image, type) {
-            sent.resolve({ image, type });
-            return ack.promise;
-          },
-        };
-      },
-    },
-  });
-  t.after(() => store.close());
-  const base = await listen(
-    t,
-    createVoiceHandler({ service: store, authorize: bearerAuthorizer(demoToken) }),
-  );
-  const { id } = store.createSession('demo-user', { captionMode: 'relay' });
-  const route = `${base}/voice/sessions/${id}/photo`;
-  const headers = { Authorization: `Bearer ${demoToken}`, 'Content-Type': 'application/json' };
-  const photo = Buffer.concat([Buffer.from([255, 216, 255]), Buffer.alloc(65536)]).toString(
-    'base64',
-  );
-  const post = (image, h = headers) =>
-    fetch(route, { method: 'POST', headers: h, body: JSON.stringify({ image }) });
-  assert.equal((await post(photo, { 'Content-Type': 'application/json' })).status, 401);
-  assert.equal((await post(photo)).status, 409);
-  await store.startAgent(id, 'demo-user');
-  await assert.rejects(store.sendPhoto(id, 'other', photo), { status: 404 });
-  assert.equal((await post('bm90IGFuIGltYWdl')).status, 400);
-  assert.equal((await post(photo + '+')).status, 400);
-  assert.equal((await post(photo, { ...headers, 'Content-Type': 'image/jpeg' })).status, 415);
-  const uploading = post(photo);
-  assert.deepEqual(await sent.promise, { image: photo, type: 'image/jpeg' });
-  assert.equal((await post(photo)).status, 409);
-  ack.resolve('received');
-  const response = await uploading;
-  assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { received: true });
-  const legacy = store.createSession('demo-user');
-  await assert.rejects(store.sendPhoto(legacy.id, 'demo-user', photo), { status: 404 });
-  await store.stopSession(id, 'demo-user');
-  assert.equal((await post(photo)).status, 410);
-});
-
-test('photo trial labels opt in to per-image measurements without changing the acknowledgement', async (t) => {
-  const logs = [];
-  const calls = [];
-  const sample = { width: 640, height: 360, mean: 1, p95: 1, nearBlackPct: 99 };
-  const { store } = service({
-    log: (event, data) => logs.push({ event, data }),
-    captionBrowser: {
-      subscribe(account, observer) {
-        observer.onState('connected');
-        return {
-          ready: Promise.resolve(),
-          close: async () => {},
-          async sendPhoto(image, mimeType, trial) {
-            calls.push(trial);
-            if (trial) observer.onPhotoLuminance(trial, sample, sample);
-            return 'received';
-          },
-        };
-      },
-    },
-  });
-  t.after(() => store.close());
-  const baseURL = await listen(
-    t,
-    createVoiceHandler({ service: store, authorize: bearerAuthorizer(demoToken) }),
-  );
-  const backend = createHttpVoiceBackend({ baseURL, authorization: `Bearer ${demoToken}` });
-  const { id } = store.createSession('demo-user', { captionMode: 'relay' });
-  await store.startAgent(id, 'demo-user');
-  const image = Buffer.from([255, 216, 255, 42, 42, 42]).toString('base64');
-  for (const capturePhase of [undefined, 'before-call', 'during-call']) {
-    assert.deepEqual(await backend.sendPhoto({ sessionId: id, image, capturePhase }), {
-      received: true,
-    });
-  }
-  await assert.rejects(
-    backend.sendPhoto({ sessionId: id, image, capturePhase: 'invalid' }),
-    TypeError,
-  );
-  for (const extra of [
-    { photoTrial: 'other' },
-    { photoTrial: null },
-    { photoTrial: {} },
-    { unexpected: 'value' },
-  ]) {
-    const response = await fetch(`${baseURL}/voice/sessions/${id}/photo`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${demoToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ image, ...extra }),
-    });
-    assert.equal(response.status, 400);
-  }
-  assert.deepEqual(
-    calls.map((trial) => trial?.photoTrial),
-    [undefined, '1.0.9/before-call', '1.0.9/during-call'],
-  );
-  assert.notEqual(calls[1].photoId, calls[2].photoId);
-  const samples = logs
-    .filter((entry) => entry.event === 'photo.luminance')
-    .map((entry) => entry.data);
-  assert.deepEqual(
-    samples,
-    calls.slice(1).map((trial) => ({ sessionId: id, ...trial, source: sample, sent: sample })),
-  );
-  const receipts = logs
-    .filter((entry) => entry.event === 'photo.received')
-    .map((entry) => entry.data);
-  assert.equal('photoId' in receipts[0], false);
-  assert.deepEqual(
-    receipts.slice(1).map((x) => x.photoId),
-    samples.map((x) => x.photoId),
-  );
-  assert.equal(JSON.stringify(logs).includes(image), false);
-});
-
-test('ink-camera accepts bounded WebP and returns only the recognized darkness error to the SDK', async (t) => {
-  const webp = Buffer.from(
-    'UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoCAAIAAUAmJaQAA3AA/vz0AAA=',
-    'base64',
-  );
-  const images = [];
-  let reply = 'received';
-  const { store } = service({
-    captionBrowser: {
-      subscribe(account, observer) {
-        observer.onState('connected');
-        return {
-          ready: Promise.resolve(),
-          close: async () => {},
-          async sendPhoto(image, type, trial) {
-            images.push([type, trial?.photoTrial]);
-            return reply;
-          },
-        };
-      },
-    },
-  });
-  t.after(() => store.close());
-  const baseURL = await listen(
-    t,
-    createVoiceHandler({ service: store, authorize: bearerAuthorizer(demoToken) }),
-  );
-  const backend = createHttpVoiceBackend({ baseURL, authorization: `Bearer ${demoToken}` });
-  const { id } = store.createSession('demo-user', { captionMode: 'relay' });
-  await store.startAgent(id, 'demo-user');
-  const upload = (bytes, capturePhase = 'ink-camera') =>
-    backend.sendPhoto({ sessionId: id, image: bytes.toString('base64'), capturePhase });
-  assert.deepEqual(await upload(webp), { received: true });
-  assert.deepEqual(images, [['image/webp', '1.0.10/ink-camera']]);
-  const invalid = [
-    webp.subarray(0, 12),
-    webp.subarray(0, -1),
-    Buffer.concat([webp, Buffer.alloc(2)]),
-  ];
-  for (const offset of [0, 8, 12, 16]) {
-    const broken = Buffer.from(webp);
-    broken[offset] = 0xff;
-    invalid.push(broken);
-  }
-  for (const bytes of invalid) await assert.rejects(upload(bytes), { code: 'BACKEND' });
-  assert.equal(images.length, 1);
-  reply = 'dark';
-  await assert.rejects(upload(webp), { code: 'PHOTO_DARK' });
-  await assert.rejects(upload(webp, 'during-call'), { code: 'BACKEND' });
-  const other = createHttpVoiceBackend({
-    baseURL,
-    authorization: 'Bearer demo',
-    fetch: async () =>
-      new Response(JSON.stringify({ error: 'SOME_UNRELATED_REASON' }), { status: 422 }),
-  });
-  await assert.rejects(
-    other.sendPhoto({ sessionId: id, image: webp.toString('base64'), capturePhase: 'ink-camera' }),
-    { code: 'BACKEND' },
-  );
-});
-
-test('quiet caption polls return a heartbeat within the glasses request window', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const { store } = service({
-    captionBrowser: { subscribe: () => ({ ready: Promise.resolve(), close() {} }) },
-  });
-  const { id } = store.createSession('owner', { captionMode: 'relay' });
-  const pending = store.getLiveCaptions(id, 'owner', 0);
-  t.mock.timers.tick(3000);
-  assert.equal((await pending).revision, 0);
-  await store.close();
-});
-
-test('caption readers release waiters on disconnect and expiry and bound outstanding requests', async () => {
-  let now = Date.now();
-  let closed = 0;
-  const { store } = service({
-    now: () => now,
-    leaseMs: 500,
-    captionBrowser: { subscribe: () => ({ ready: Promise.resolve(), close: () => closed++ }) },
-  });
-  const { id } = store.createSession('owner', { captionMode: 'relay' });
-  const controller = new AbortController();
-  const aborted = store.getLiveCaptions(id, 'owner', 0, controller.signal);
-  const held = Array.from({ length: 3 }, () => store.getLiveCaptions(id, 'owner', 0));
-  await assert.rejects(store.getLiveCaptions(id, 'owner', 0), { status: 429 });
-  controller.abort();
-  assert.equal((await aborted).revision, 0);
-  held.push(store.getLiveCaptions(id, 'owner', 0));
-  const checks = held.map((wait) => assert.rejects(wait, { status: 410 }));
-  now += 501;
-  await store.sweep();
-  await Promise.all(checks);
-  assert.equal(closed, 1);
-});
-
-test('missing or failing live captions leave voice available and legacy sessions unchanged', async () => {
-  const { store } = service();
-  const old = store.createSession('owner');
-  const fallback = store.createSession('owner', { captionMode: 'relay' });
-  assert.equal(old.captionMode, undefined);
-  assert.equal(fallback.captionMode, 'unavailable');
-  await assert.rejects(store.getLiveCaptions(old.id, 'owner', 0), { status: 404 });
-  assert.deepEqual(await store.startAgent(fallback.id, 'owner'), { agent: 'running' });
-  await store.close();
-  const failing = service({
-    captionBrowser: {
-      subscribe: () => ({ ready: Promise.reject(new Error('offline')), close() {} }),
-    },
-  });
-  const session = failing.store.createSession('owner', { captionMode: 'relay' });
-  assert.deepEqual(await failing.store.startAgent(session.id, 'owner'), { agent: 'running' });
-  assert.equal((await failing.store.getLiveCaptions(session.id, 'owner', 0)).status, 'failed');
-  await failing.store.close();
-});
-
 test('HTTP responses are capped while reading chunks and cancelled on overflow', async () => {
   let cancelled = false;
   const backend = createHttpVoiceBackend({
@@ -626,11 +322,9 @@ test('official Agora server SDK preserves string accounts in join, auth and RTC 
   });
   const factory = createAgoraAgentFactory({
     ...credentials,
-    pipelineId: 'test-pipeline',
     area: 'AP',
-    enableRtm: true,
+    profile: 'seoul-guide',
     enableInterruption: true,
-    asrLanguage: 'zh-CN',
   });
   const bot = factory({
     sessionId: 'test',
@@ -652,7 +346,6 @@ test('official Agora server SDK preserves string accounts in join, auth and RTC 
   assert.match(requests[0].path, /\/projects\/[\da-f]+\/join$/);
   assert.match(requests[0].authorization, /^agora token=/);
   const payload = requests[0].body;
-  assert.equal(payload.pipeline_id, 'test-pipeline');
   assert.equal(payload.properties.channel, 'test-channel');
   assert.equal(payload.properties.agent_rtc_uid, 'agent-test');
   assert.deepEqual(payload.properties.remote_rtc_uids, ['aiui-test']);
@@ -660,7 +353,6 @@ test('official Agora server SDK preserves string accounts in join, auth and RTC 
   assert.deepEqual(payload.properties.interruption, { enable: true });
   assert.equal(payload.properties.advanced_features.enable_rtm, true);
   assert.equal(payload.properties.parameters.data_channel, 'rtm');
-  assert.deepEqual(payload.properties.asr, { language: 'zh-CN' });
   for (const encoded of [
     payload.properties.token,
     requests[0].authorization.slice('agora token='.length),
@@ -701,9 +393,7 @@ test('China service uses the CN API path and a ConvoAI token with string account
   });
   const factory = createAgoraAgentFactory({
     ...credentials,
-    pipelineId: 'cn-pipeline',
     area: 'CN',
-    enableRtm: true,
   });
   const bot = factory({
     sessionId: 'cn-test',
@@ -723,7 +413,6 @@ test('China service uses the CN API path and a ConvoAI token with string account
     requests[1].path,
     /\/cn\/api\/conversational-ai-agent\/v2\/projects\/.*\/agents\/cn-agent\/leave$/,
   );
-  assert.equal(requests[0].body.pipeline_id, 'cn-pipeline');
   assert.equal(requests[0].body.properties.enable_string_uid, true);
   assert.equal(requests[0].body.properties.agent_rtc_uid, 'aiui-agent');
   assert.deepEqual(requests[0].body.properties.remote_rtc_uids, ['aiui-client']);
@@ -738,6 +427,16 @@ test('China service uses the CN API path and a ConvoAI token with string account
     assert.equal(parsed.getServices(1)[0].__uid.toString(), 'aiui-agent');
     assert.equal(parsed.getServices(2)[0].__user_id.toString(), 'aiui-agent');
   }
+});
+
+test('an unknown agent profile fails at startup and lists the supported profiles', () => {
+  const result = spawnSync(process.execPath, ['examples/server/main.js'], {
+    cwd: new URL('../', import.meta.url),
+    env: { AGORA_AGENT_PROFILE: 'unknown' },
+    encoding: 'utf8',
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Set AGORA_AGENT_PROFILE to seoul-guide or gemini-live/);
 });
 
 test('the China reference server requires an explicitly enabled WHIP origin', () => {
@@ -768,8 +467,6 @@ test('managed voice calls route through the China backend with matching identiti
   const createAgent = createAgoraAgentFactory({
     ...credentials,
     area: 'CN',
-    pipelineId: 'cn-pipeline',
-    enableRtm: true,
   });
   const store = createSessionService({ ...defaults, createAgent });
   t.after(() => store.close());
@@ -785,7 +482,6 @@ test('managed voice calls route through the China backend with matching identiti
   const endpoint = new URL(runtime.whips[0].endpoint);
   const payload = requests[0].body;
   assert.match(requests[0].path, /^\/cn\/api\/conversational-ai-agent\/v2\/projects\/.*\/join$/);
-  assert.equal(payload.pipeline_id, 'cn-pipeline');
   assert.equal(
     payload.properties.channel,
     decodeURIComponent(endpoint.pathname.slice('/pub/'.length)),
@@ -870,7 +566,7 @@ test('transcript HTTP reads enforce ownership, coalesce requests and redact clos
   await assert.rejects(voice.getTranscripts(), { code: 'ABORTED' });
 });
 
-test('Seoul guide starts and stops from the glasses client without a Studio pipeline', async (t) => {
+test('the default Seoul Guide profile starts and stops from the glasses client', async (t) => {
   let join;
   let stopped = false;
   const upstream = await listen(t, async (request, response) => {
@@ -891,7 +587,6 @@ test('Seoul guide starts and stops from the glasses client without a Studio pipe
   });
   const createAgent = createAgoraAgentFactory({
     ...credentials,
-    seoulGuide: true,
     enableInterruption: true,
   });
   const store = createSessionService({ ...defaults, createAgent });
@@ -906,7 +601,6 @@ test('Seoul guide starts and stops from the glasses client without a Studio pipe
   t.after(() => voice.stop());
   await voice.start();
   const endpoint = new URL(runtime.whips[0].endpoint);
-  assert.equal(join.pipeline_id, undefined);
   assert.equal(join.preset, 'deepgram_nova_3,openai_gpt_4o_mini,minimax_speech_2_6_turbo');
   assert.equal(join.properties.enable_string_uid, true);
   assert.equal(
@@ -917,8 +611,7 @@ test('Seoul guide starts and stops from the glasses client without a Studio pipe
   assert.equal(join.properties.asr.language, 'en-US');
   assert.equal(join.properties.asr.params.language, 'en-US');
   const { system_messages, max_history, greeting_message } = join.properties.llm;
-  assert.ok(seoulGuideInstructions.trim());
-  assert.deepEqual(system_messages, [{ role: 'system', content: seoulGuideInstructions }]);
+  assert.deepEqual(system_messages, [{ role: 'system', content: guideInstructions('photo') }]);
   assert.deepEqual(join.properties.llm.input_modalities, ['text', 'image']);
   assert.equal(max_history, 15);
   assert.ok(seoulGuideGreeting.trim());
@@ -943,8 +636,6 @@ test('Gemini Live sends the guide and both transcripts through the multimodal ag
   const options = {
     ...credentials,
     profile: 'gemini-live',
-    pipelineId: 'unused-studio-pipeline',
-    enableRtm: true,
     log: (event, fields) => logs.push({ event, ...fields }),
   };
   assert.throws(() => createAgoraAgentFactory(options), /GEMINI_API_KEY/);
@@ -963,7 +654,6 @@ test('Gemini Live sends the guide and both transcripts through the multimodal ag
   await agent.start();
   await agent.stop();
   assert.equal(join.preset, undefined);
-  assert.equal(join.pipeline_id, undefined);
   const { mllm, asr, llm, tts, advanced_features, parameters } = join.properties;
   assert.deepEqual([asr, llm, tts], [undefined, undefined, undefined]);
   assert.equal(mllm.enable, true);

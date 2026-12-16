@@ -17,11 +17,9 @@ function photoMimeType(bytes) {
   return null;
 }
 
-export const maxPhotoBytes = 8 * 1024 * 1024;
-
 export const maxFrameBytes = 1024 * 1024;
 
-export function validatePhoto(image, limit = maxPhotoBytes) {
+export function validatePhoto(image, limit = maxFrameBytes) {
   if (typeof image !== 'string' || !image || image.length % 4 !== 0)
     throw new ServiceError(400, 'INVALID_PHOTO');
   if (image.length > Math.ceil(limit / 3) * 4) throw new ServiceError(413, 'BODY_TOO_LARGE');

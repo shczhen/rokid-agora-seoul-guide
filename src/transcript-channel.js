@@ -23,6 +23,8 @@ export function createWorkerTranscripts(
       const acknowledged = deferred();
       const controller = new AbortController();
       const tokens = new Map();
+      const images = new Map();
+      let nextImage = 0;
       let port;
       let closed = false;
       let closing;
@@ -78,6 +80,7 @@ export function createWorkerTranscripts(
         signal.removeEventListener('abort', abort);
         for (const token of tokens.values()) token.abort();
         tokens.clear();
+        for (const finish of images.values()) finish('unavailable');
         ready.reject(unavailable());
         closing = (async () => {
           let completed = true;
@@ -132,6 +135,7 @@ export function createWorkerTranscripts(
               clearTimeout(timer);
               ready.resolve();
             } else if (data?.type === 'tokenRequest') void provideToken(data.requestId);
+            else if (data?.type === 'imageResult') images.get(data.requestId)?.(data.result);
             else if (data?.type === 'snapshot' && Array.isArray(data.messages))
               onUpdate(data.messages);
             else if (data?.type === 'activity') {
@@ -150,7 +154,22 @@ export function createWorkerTranscripts(
           fail();
         }
       });
-      return { ready: ready.promise, close };
+      /** Ask the Worker's RTM client to send one base64 JPEG to the agent. */
+      function sendImage(image) {
+        if (closed || !port) return Promise.resolve('unavailable');
+        const requestId = ++nextImage;
+        return new Promise((resolve) => {
+          const deadline = setTimeout(() => finish('timeout'), timeout);
+          function finish(result) {
+            if (!images.delete(requestId)) return;
+            clearTimeout(deadline);
+            resolve(typeof result === 'string' ? result : 'unavailable');
+          }
+          images.set(requestId, finish);
+          send({ type: 'image', requestId, image });
+        });
+      }
+      return { ready: ready.promise, close, sendImage };
     },
   };
 }
@@ -243,6 +262,14 @@ export function serveWorkerTranscripts(port, source, { timeout = 15000, interval
       tokens.delete(data.requestId);
       if (typeof data.token === 'string' && data.token) request.resolve(data.token);
       else request.reject(unavailable());
+      return;
+    }
+    if (data?.type === 'image') {
+      const { requestId } = data;
+      Promise.resolve()
+        .then(() => (handle?.sendImage ? handle.sendImage(data.image) : 'unavailable'))
+        .catch(() => 'unavailable')
+        .then((result) => send({ type: 'imageResult', requestId, result }));
       return;
     }
     if (data?.type !== 'connect' || handle) return;

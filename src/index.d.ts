@@ -51,14 +51,30 @@ export interface VoiceLease {
 
 export interface VoiceReservation {
   id: string;
-  captionMode?: 'relay' | 'unavailable';
-  /** Absent for servers using the original single-photo flow. */
+  /** Set by servers that offer a live camera view. Absent otherwise. */
   visionMode?: 'live' | 'voice-only';
   whip: AgoraConnection;
   lease?: VoiceLease;
   rtm?: AgoraRtmConnection;
   /** Explicit acknowledgement that local tool delivery is configured. */
   tools?: boolean;
+}
+
+export interface VoiceRoute {
+  destination: { name: string };
+  distanceMeters: number;
+  durationSeconds: number;
+  steps: {
+    instruction: string;
+    distanceMeters: number;
+    turn: 'straight' | 'left' | 'right' | 'arrive';
+    /** Index in `points` where this step begins. */
+    at: number;
+  }[];
+  /** [latitude, longitude] pairs along the route. */
+  points: [number, number][];
+  /** Vector tile template for the Ink `map` component. Null when tiles are unavailable. */
+  map: { tileURL: string } | null;
 }
 
 export type ToolJSON = null | boolean | number | string | ToolJSON[] | { [key: string]: ToolJSON };
@@ -148,7 +164,14 @@ export interface VoiceTranscriptSource {
       thinking?: boolean;
       speaking?: boolean;
     }) => void;
-  }): { ready: Promise<void>; close(): Promise<unknown> };
+  }): {
+    ready: Promise<void>;
+    close(): Promise<unknown>;
+    /** Optional. Send one base64 JPEG to the agent and report its receipt. */
+    sendImage?(
+      image: string,
+    ): Promise<'received' | 'rejected' | 'timeout' | 'invalid' | 'unavailable'>;
+  };
 }
 
 /** Structural subset of the official RTM client used by this SDK. */
@@ -165,6 +188,12 @@ export interface AgoraRtmClient {
   ): Promise<unknown>;
   logout(): Promise<unknown>;
   renewToken(token: string): Promise<unknown>;
+  /** Only needed for `sendImage`. */
+  publish?(
+    target: string,
+    message: string,
+    options: { channelType: 'USER'; customType: string },
+  ): Promise<unknown>;
   addEventListener(name: string, callback: (...args: any[]) => void): unknown;
   removeEventListener(name: string, callback: (...args: any[]) => void): unknown;
 }
@@ -187,7 +216,6 @@ export interface VoiceBackend {
   createSession(options: {
     signal: AbortSignal;
     tools?: VoiceToolDefinition[];
-    captionMode?: 'relay';
   }): Promise<VoiceReservation>;
   startAgent(options: { sessionId: string; signal: AbortSignal }): Promise<unknown>;
   /** Idempotent; must reconcile delayed starts as well as already running agents. */
@@ -201,12 +229,13 @@ export interface VoiceBackend {
     sessionId: string;
     signal: AbortSignal;
   }): Promise<readonly VoiceTranscript[]>;
-  /** Wait for the next cumulative caption snapshot or a bounded heartbeat. */
-  getCaptions?(options: { sessionId: string; after: number; signal: AbortSignal }): Promise<{
-    revision: number;
-    status: 'connecting' | 'connected' | 'disconnected' | 'failed';
-    messages: readonly VoiceTranscript[];
-  }>;
+  /** Optional. Walking route from a coordinate to a named place. */
+  findRoute?(options: {
+    sessionId: string;
+    origin: { latitude: number; longitude: number };
+    destination: string;
+    signal?: AbortSignal;
+  }): Promise<VoiceRoute>;
   /** Sequence zero closes this camera epoch and discards its last frame. */
   updateView?(options: {
     sessionId: string;
@@ -215,13 +244,6 @@ export interface VoiceBackend {
     image?: string;
     signal?: AbortSignal;
   }): Promise<{ accepted: true; epoch: number; sequence: number }>;
-  /** Add an encoded JPEG, PNG or WebP photo to the active conversation. */
-  sendPhoto?(options: {
-    sessionId: string;
-    image: string;
-    capturePhase?: 'before-call' | 'during-call' | 'ink-camera';
-    signal: AbortSignal;
-  }): Promise<{ received: true }>;
   /** Wait for one call or a bounded heartbeat. Only needed when local tools are registered. */
   nextToolCall?(options: {
     sessionId: string;
@@ -233,6 +255,8 @@ export interface VoiceBackend {
 }
 
 interface CommonVoiceOptions {
+  /** Defaults to 24 kb/s uplink. 'ultralow-bandwidth' requests 16 kHz capture and 16 kb/s uplink. */
+  audioProfile?: 'default' | 'low-bandwidth' | 'ultralow-bandwidth';
   /** Definitions are sent at reservation time; execute functions stay in this AIUI Agent. */
   tools?: VoiceLocalTool[];
   /** Default full-duplex. Half-duplex pauses microphone transmission while the AI replies. */
@@ -282,6 +306,8 @@ export class AgoraVoiceSession extends EventTarget {
   getTranscripts(options?: { signal?: AbortSignal }): Promise<readonly VoiceTranscript[]>;
   /** Listen for transcriptchange, then read the pushed messages without a network request. */
   getTranscriptSnapshot(): readonly VoiceTranscript[];
+  /** Add one base64 JPEG (at most 31 KiB of text) to the conversation. Needs `transcripts`. */
+  sendImage(image: string): Promise<{ received: true }>;
   /** Listen for transcriptstatechange to observe text transport availability. */
   getTranscriptState(): Readonly<VoiceTranscriptState>;
   /** Listen for toolstatechange. Tool delivery is independent of audio availability. */

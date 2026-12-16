@@ -1,10 +1,12 @@
 # See a changing sign with Seoul Guide
 
+This profile has not been tested on the glasses. It was tested in the Rokid Ink simulator and with the cloud agent.
+
 Start a call, turn on **Live view** once, and ask a question while looking at a sign. Turn to another sign and ask “What about this one?” The guide can read the new sign in the same conversation.
 
 ## Run it
 
-1. Complete [Start the backend](../README.md#start-the-backend). Use the glasses package built from the same checkout as the backend.
+1. Complete [Start the backend](../README.md#1-start-the-backend). Use the glasses package built from the same checkout as the backend.
 2. In `examples/server/.env`, set the following values. Keep the Google key in the backend environment.
 
    ```dotenv
@@ -15,7 +17,7 @@ Start a call, turn on **Live view** once, and ask a question while looking at a 
 
    Forward HTTPS requests for `POST /voice/sessions/<session-id>/tools/invoke` to the running backend. Preserve the path, JSON body, and Authorization header. Agora uses this URL for tool calls. The `backendURL` in the glasses package is the address the glasses use. An organizer can provide both addresses. When the public callback is absent, the guide starts in voice-only mode.
 
-3. Start or restart the backend with `npm run example:server`. Build and [sync the glasses app](../README.md#sync-and-try-it) if the installed version predates Live view.
+3. Start or restart the backend with `npm run example:server`. Build and [sync the glasses app](../README.md#2-build-and-sync-the-glasses-app) if the installed version predates Live view.
 4. Open Seoul Guide and tap **Let’s talk**. Ask “How do I ask for directions in Korean?” You can interrupt the guide with a follow-up.
 5. Select **Live view**. Show [the first card](images/gemini-live/card-a.png) and wait for **Live view on**. Ask “What does this sign say?” and compare the spoken answer with the sign.
 6. Switch to [the second card](images/gemini-live/card-b.png). Hold it steady for a few seconds. Ask “What does this one say now?” Check that the guide reads the new text. You can also write your own gate numbers on paper.
@@ -38,7 +40,7 @@ flowchart LR
 
 While the wearer shares the camera, the glasses upload one compressed image at a time. They wait two seconds after each successful upload before capturing again. The backend keeps the newest frame in session memory. When Gemini Live needs to see something, it calls `inspectLiveView` with the wearer’s question. The backend sends the latest frame and question to the Google image model, then returns its findings to the ongoing voice turn. The frame expires after 12 seconds. Closing the view or the session discards it.
 
-The default pair is `models/gemini-3.8-live` for voice and `gemini-3.5-flash-lite` for reading a frame. Set `GEMINI_LIVE_MODEL` to select a supported Agora voice model and `GEMINI_VISION_MODEL` to select a Google model that accepts images with `generateContent`. Check both models’ access and quota for your Google project. [Agora Gemini Live adapter](https://docs.agora.io/en/ai/models/mllm/gemini) · [Google image understanding](https://ai.google.dev/gemini-api/docs/image-understanding)
+The default pair is `models/gemini-3.8-live` for voice and `gemini-3.5-flash-lite` for reading a frame. Set `GEMINI_LIVE_MODEL` to select a supported Agora voice model and `GEMINI_VISION_MODEL` to select a Google model that accepts images with `generateContent`. Check both models’ access and quota for your Google project. [Agora Gemini Live adapter](https://docs.agora.io/en/ai/models/mllm/gemini) · [Google image understanding](https://aistudio.google.com/docs/image-understanding)
 
 ## Two signs in one live call
 

@@ -1,16 +1,13 @@
-const ENGLISH = {
-  name: 'Seoul Guide - Agora',
-  cloud: 'Agora Cloud',
+// Everything the lens says, in one place.
+export const copy = {
+  name: 'Seoul Guide',
   phases: {
     idle: { title: 'Ready', hint: 'What’s on your mind?' },
     connecting: { title: 'Connecting', hint: 'Be with you in a moment…' },
     listening: { title: 'Listening', hint: 'Go ahead, I’m listening' },
     thinking: { title: 'Thinking', hint: 'Let me think about that' },
     speaking: { title: 'Speaking', hint: 'You can interrupt me anytime' },
-    interrupted: { title: 'Interrupted', hint: 'I’m listening. Go ahead' },
-    muted: { title: 'Mic off', hint: 'Turn on your mic to keep chatting' },
-    quiet: { title: 'Sound off', hint: 'Turn on sound to hear my reply' },
-    paused: { title: 'Paused', hint: 'Come back and resume the conversation' },
+    paused: { title: 'Paused', hint: 'Select Resume sound to continue' },
     recovering: { title: 'Reconnecting', hint: 'Restoring the audio connection…' },
     stopping: { title: 'Ending', hint: 'Talk to you soon' },
     stopped: { title: 'Ended', hint: 'I’m here when you need me' },
@@ -29,60 +26,6 @@ const ENGLISH = {
   retry: 'Try again',
   end: 'End',
   cancel: 'Cancel',
-  mute: 'Mute',
-  unmute: 'Unmute',
-  suppressed: 'One sec',
-  sound: 'Sound',
-  soundOn: 'Unmute',
-  resume: 'Resume',
-  resumeHint: 'Return to this window and tap Resume',
-  transcriptFailed: 'Live text unavailable. You can still talk',
-  transcriptRecovering: 'Reconnecting live text…',
+  resume: 'Resume sound',
+  captionsFailed: 'Live text unavailable. You can still talk',
 };
-
-const CHINESE = {
-  name: '小语',
-  cloud: '声网 Cloud',
-  phases: {
-    idle: { title: '准备好了', hint: '想聊点什么？' },
-    connecting: { title: '正在连接', hint: '马上就好…' },
-    listening: { title: '正在聆听', hint: '说点什么，我在听' },
-    thinking: { title: '正在思考', hint: '正在想你的问题' },
-    speaking: { title: '正在说话', hint: '你可以随时插话' },
-    interrupted: { title: '已打断', hint: '我在听，你继续说' },
-    muted: { title: '麦克风已关', hint: '打开麦克风，继续聊天' },
-    quiet: { title: '声音已关', hint: '打开扬声器，听见回答' },
-    paused: { title: '播放已暂停', hint: '回到前台，继续聊天' },
-    recovering: { title: '正在重连', hint: '等待音频连接恢复…' },
-    stopping: { title: '正在结束', hint: '下次再聊' },
-    stopped: { title: '对话已结束', hint: '想说话时，我还在' },
-    failed: { title: '连接失败', hint: '检查网络和配置，再试一次' },
-  },
-  errors: {
-    MICROPHONE: '请允许使用麦克风，再试一次。',
-    AUDIO: '请回到前台，检查声音后再试。',
-    UNSUPPORTED: '当前宿主尚未提供所需的语音能力。',
-    BACKEND: '暂时联系不上服务，请稍后重试。',
-    AGENT: '语音伙伴暂时没接通，请稍后重试。',
-    LEASE: '会话已中断，可以重新开始聊天。',
-  },
-  start: '开始聊天',
-  restart: '再聊一会儿',
-  retry: '重新连接',
-  end: '结束',
-  cancel: '取消',
-  mute: '静音',
-  unmute: '开麦',
-  suppressed: '等我说完',
-  sound: '声音',
-  soundOn: '开声音',
-  resume: '继续聊天',
-  resumeHint: '请回到前台，再点击继续聊天',
-  transcriptFailed: '实时文字暂不可用，语音可以继续',
-  transcriptRecovering: '文字连接恢复中…',
-};
-
-/** Example branding only; cloud routing and spoken language belong to the backend. */
-export function getCallCopy(provider = 'agora') {
-  return provider === 'shengwang' ? CHINESE : ENGLISH;
-}

@@ -1,0 +1,94 @@
+{
+  "size": "448x170 at scale 2",
+  "theme": "yodaos-sprite-greenonly",
+  "pageSource": "f7f9894 with uncommitted changes",
+  "shots": [
+    {
+      "file": "01-ready.png",
+      "speaker": null,
+      "caption": null,
+      "lines": [],
+      "state": "Ready",
+      "notice": null
+    },
+    {
+      "file": "02-take-photo.png",
+      "speaker": null,
+      "caption": null,
+      "lines": [],
+      "state": "Listening",
+      "notice": null
+    },
+    {
+      "file": "03-photo-received.png",
+      "speaker": null,
+      "caption": null,
+      "lines": [],
+      "state": "Listening",
+      "notice": "Photo received. Ask your question."
+    },
+    {
+      "file": "04-snack-question.png",
+      "speaker": "You",
+      "caption": "What can I get for 5,000 won?",
+      "lines": [
+        "What can I get for 5,000 won?"
+      ],
+      "state": "Listening",
+      "notice": null
+    },
+    {
+      "file": "05-snack-answer.png",
+      "speaker": "Seoul Guide",
+      "caption": "Tteokbokki is 4,000 won.",
+      "lines": [
+        "Tteokbokki is 4,000 won."
+      ],
+      "state": "Speaking",
+      "notice": null
+    },
+    {
+      "file": "06-subway-question.png",
+      "speaker": "You",
+      "caption": "Left or right for Gangnam?",
+      "lines": [
+        "Left or right for Gangnam?"
+      ],
+      "state": "Listening",
+      "notice": null
+    },
+    {
+      "file": "07-subway-answer.png",
+      "speaker": "Seoul Guide",
+      "caption": "Left. Take the side marked Hapjeong.",
+      "lines": [
+        "Left. Take the side marked",
+        "Hapjeong."
+      ],
+      "state": "Speaking",
+      "notice": null
+    },
+    {
+      "file": "08-walk.png",
+      "speaker": "You",
+      "caption": "How do I get to Deoksugung Palace?",
+      "lines": [
+        "How do I get to Deoksugung",
+        "Palace?"
+      ],
+      "state": "Listening",
+      "notice": null
+    },
+    {
+      "file": "09-review.png",
+      "speaker": "You",
+      "caption": "How do I get to Deoksugung Palace?",
+      "lines": [
+        "How do I get to Deoksugung",
+        "Palace?"
+      ],
+      "state": "Listening",
+      "notice": null
+    }
+  ]
+}

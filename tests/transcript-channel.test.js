@@ -269,11 +269,45 @@ test('Worker failure keeps an established voice call usable and releases its tex
   assert.equal(stopped, 1);
 });
 
-test('the Page uses the voice SDK without an optional transcript Worker', async () => {
+test('RTM stays out of the Page and runs in the declared transcript Worker', async () => {
   const root = new URL('../examples/agent/', import.meta.url);
   const page = await readFile(new URL('pages/call/index.ink', root), 'utf8');
   const manifest = JSON.parse(await readFile(new URL('app.json', root), 'utf8'));
   assert(!/rtm-vendor|AgoraRTM|createAgoraRtmTranscripts/.test(page));
   assert.match(page, /from '\.\.\/\.\.\/lib\/agora-aiui\/voice\.js'/);
-  assert.equal(manifest.agentWorkers, undefined);
+  assert.deepEqual(manifest.agentWorkers, [
+    {
+      name: 'transcripts',
+      script: 'workers/transcripts.js',
+      trigger: { type: 'open' },
+      lifetime: 'foreground',
+    },
+  ]);
+  assert.match(page, /connectWorker\('transcripts', options\)/);
+});
+
+test('an image crosses the private channel and its receipt returns to the Page', async () => {
+  const wire = channel();
+  const sent = [];
+  serveWorkerTranscripts(wire.worker, {
+    connect: () => ({
+      ready: Promise.resolve(),
+      close: async () => {},
+      sendImage: async (image) => {
+        sent.push(image);
+        return 'received';
+      },
+    }),
+  });
+  const handle = createWorkerTranscripts(async () => wire.page).connect({
+    connection: { ...credentials, token: 'short-lived' },
+    signal: new AbortController().signal,
+    onUpdate: () => {},
+    onState: () => {},
+  });
+  await handle.ready;
+  assert.equal(await handle.sendImage('abc'), 'received');
+  assert.deepEqual(sent, ['abc']);
+  await handle.close();
+  assert.equal(await handle.sendImage('def'), 'unavailable');
 });

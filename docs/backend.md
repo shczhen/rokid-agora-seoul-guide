@@ -1,270 +1,274 @@
-# Set up your session backend
+# Seoul Guide backend
 
-[简体中文](zh/backend.md) · [All docs](README.md)
+Run one [Node.js backend](../examples/server/main.js) to issue short-lived tokens and start and
+stop the cloud agent. The glasses exchange audio directly with Agora over duplex WHIP.
+They use Agora Signaling (RTM) for live captions and single photos.
 
-The session backend prepares a call: it issues temporary credentials, starts the
-cloud AI after Ink connects, and stops it when the call ends. It does not relay
-audio. For the fastest setup, follow the [getting started guide](getting-started.md).
+## Setup
 
-If your system already provides credentials and manages the AI, use
-[direct mode](integration.md#use-existing-temporary-credentials) instead.
+Use the default `seoul-guide` profile for voice, captions and photo questions.
+You can keep the backend on your local network for all three.
 
-## Configure the reference server
+1. Follow [Start the backend](../README.md#1-start-the-backend) to create the two local files.
+2. Fill in the [credentials](#credentials) in `examples/server/.env`.
+3. Set the [backend address and token](#glasses-app-settings) in `examples/agent/configuration.local.js`.
+4. Run `npm run example:server` from the repository root.
+5. [Build and sync the glasses app](../README.md#2-build-and-sync-the-glasses-app).
 
-The example requires Node.js 22+. Copy `examples/server/.env.example` to
-`examples/server/.env`, fill in your values, then run `npm run example:server`
-from the repository root after `npm ci`.
+After editing `.env`, restart the backend. Start a new call to use the changes.
 
-| Variable                    | What to enter                                                                                                 |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `AGORA_APP_ID`              | Your Agora project's App ID.                                                                                  |
-| `AGORA_APP_CERTIFICATE`     | The same project's signing certificate. Keep it on the server.                                                |
-| `AGORA_PIPELINE_ID`         | Your published Agent Studio configuration's `pipeline_id`.                                                    |
-| `AGORA_AREA`                | Cloud API area: `AP`, `CN`, `US`, or `EU`. Default: `AP`.                                                     |
-| `AGORA_WHIP_BASE_URL`       | Enabled duplex WHIP origin; required for `CN`. Other areas default to `https://ap-webrtc-whip.ap.sd-rtn.com`. |
-| `AGORA_AGENTS_API_BASE_URL` | Optional ConvoAI API origin. The server SDK appends the area-specific API path.                               |
-| `BACKEND_API_TOKEN`         | A random private-demo token of at least 24 characters, without whitespace.                                    |
-| `ALLOWED_ORIGINS`           | Comma-separated Web host origins, such as `https://app.example.com`.                                          |
-| `HOST` / `PORT`             | Listen address. Defaults: `127.0.0.1` / `8787`.                                                               |
+### Credentials
 
-To find `pipeline_id`, publish your agent, then open **Agents → Action → Embed Agent**.
-Copy the ID from the generated code; do not reuse the snippet's temporary tokens
-for ongoing calls. See [Agora's embed guide](https://docs.agora.io/en/ai/studio/deploy/connect-agent).
+Use the App ID and App Certificate from the same Agora project.
+Keep the certificate and model keys on the backend.
 
-For a Shengwang project, use its App ID, certificate and published pipeline,
-set `AGORA_AREA=CN`, and supply the duplex WHIP origin enabled for that project.
-To use the API origin shown in the Shengwang console, set
-`AGORA_AGENTS_API_BASE_URL=https://api.sd-rtn.com` (origin only, without the
-`/cn/api/...` path). The server SDK appends the CN path. These settings do not
-restrict the RTM SDK's connection region; it uses its default global area.
-For a separate local configuration, copy `.env.example` to `.env.shengwang`
-and run `npm run example:server:cn`.
+| Name                    | Default  | What it does                                                              |
+| ----------------------- | -------- | ------------------------------------------------------------------------- |
+| `AGORA_APP_ID`          | Required | Identifies the project. Use 32 hexadecimal characters.                    |
+| `AGORA_APP_CERTIFICATE` | Required | Signs tokens for the project. Use 32 hexadecimal characters.              |
+| `BACKEND_API_TOKEN`     | Required | Authenticates the glasses. Use at least 24 characters with no whitespace. |
 
-The pipeline supplies the speech recognition, language model, and voice settings.
-The example enables voice interruption when starting the AI. Pair it with
-working client echo cancellation or headphones; use half-duplex mode otherwise.
-Optionally set `AGORA_ASR_LANGUAGE=zh-CN` in the backend environment for Chinese
-ARES recognition. Otherwise the example keeps the pipeline language. A vendor's
-`asr.params.language` may take precedence over this setting.
-The reference server uses the official [Agora server SDK](https://github.com/AgoraIO/agora-agents-ts)
-to start and stop it. That server SDK belongs on the backend; this project's client
-SDK belongs in your AIUI Agent.
+Generate a token with `openssl rand -hex 24`. Set `BACKEND_API_TOKEN` to the output.
+Use that same token after `Bearer ` in the app's `authorization()` function.
 
-## Choose the right addresses
+### Backend network settings
 
-There are three separate destinations:
+Use the values in [`.env.example`](../examples/server/.env.example) for a local network test.
+The **Default** column shows what happens when you omit a variable.
 
-| Address               | Used for                                                             |
-| --------------------- | -------------------------------------------------------------------- |
-| Your backend URL      | AIUI Agent requests for session setup, start, stop, and renewal.     |
-| `AGORA_WHIP_BASE_URL` | The AIUI Agent's real-time audio connection to Agora.                |
-| Agora cloud Agent API | Backend requests to start and stop the AI, selected by `AGORA_AREA`. |
+| Name                     | Default     | What it does                                                                                          |
+| ------------------------ | ----------- | ----------------------------------------------------------------------------------------------------- |
+| `HOST`                   | `127.0.0.1` | Binds the backend to an address. The template uses `0.0.0.0` so the glasses can connect over the LAN. |
+| `PORT`                   | `8787`      | Sets the backend's listening port.                                                                    |
+| `ALLOWED_ORIGINS`        | None        | Lists allowed browser origins separated by commas. The template allows `http://localhost:5173`.       |
+| `VOICE_TOOLS_PUBLIC_URL` | Unset       | Gives Agora a [public tool URL](#public-tool-url) for walking directions or Live view.                |
 
-For deployment, use HTTPS for your backend. The client permits HTTP only on
-localhost/loopback for development. A phone cannot reach your computer through
-`127.0.0.1`; use a reachable HTTPS service.
+### Agora endpoints
 
-For Ink Web, put the host page's exact origin in `ALLOWED_ORIGINS`, including the
-scheme and port when present. For example, `http://localhost:5173` and
-`http://127.0.0.1:5173` are different origins. CORS controls browser access;
-Authorization still authenticates each session request.
+Check the area and audio endpoint against your Agora project.
 
-## Identity and tokens
+| Name                        | Default                                | What it does                                                                                     |
+| --------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `AGORA_AREA`                | `AP`                                   | Selects the Agora area. Choose `AP`, `CN`, `US` or `EU`.                                         |
+| `AGORA_WHIP_BASE_URL`       | `https://ap-webrtc-whip.ap.sd-rtn.com` | Sets the HTTPS origin for audio. In `CN` there is no default. Replace the template's AP address. |
+| `AGORA_AGENTS_API_BASE_URL` | Selected by area                       | Overrides the cloud agent API origin. The template sets `https://api.agora.io`.                  |
 
-For cloud AI voice, use **two different string accounts in the same channel**:
+### Agent profile
 
-- Client: for example, `aiui-client-10001`.
-- Cloud AI: for example, `agent-10001`.
+Keep `seoul-guide` for the [profile tested on the glasses](validation.md).
+It uses Deepgram Nova-3 for English speech recognition, GPT-4o mini for text and images,
+and MiniMax Speech 2.6 Turbo for speech output.
 
-The reference backend sets this up for each call. If you start the AI yourself,
-set `enable_string_uid: true`, set `agent_rtc_uid` to the AI's account, and put the
-exact client account in `remote_rtc_uids`.
+| Name                  | Default                  | What it does                                                          |
+| --------------------- | ------------------------ | --------------------------------------------------------------------- |
+| `AGORA_AGENT_PROFILE` | `seoul-guide`            | Selects `seoul-guide` or `gemini-live`. Other values prevent startup. |
+| `GEMINI_API_KEY`      | Unset                    | Authenticates Google requests. Required only for `gemini-live`.       |
+| `GEMINI_LIVE_MODEL`   | `models/gemini-3.8-live` | Selects the Gemini Live voice model.                                  |
+| `GEMINI_VISION_MODEL` | `gemini-3.5-flash-lite`  | Selects the image model for Live view.                                |
 
-Three credentials serve different purposes:
+See the [Gemini Live guide](gemini-live.md) for setup. This profile has not been tested on the glasses.
 
-| Credential           | Sent by                   | Purpose                                                                                        |
-| -------------------- | ------------------------- | ---------------------------------------------------------------------------------------------- |
-| Business login token | AIUI Agent → your backend | Authorize your user's session operations. The private demo uses `BACKEND_API_TOKEN`.           |
-| WHIP JWT             | AIUI Agent → Agora WHIP   | Authorize the audio connection. The server signs it and gives the AIUI Agent a temporary copy. |
-| RTC/ConvoAI token    | Backend → Agora           | Authenticate cloud operations and the AI participant's channel identity.                       |
+To change the greeting or the guide's instructions, edit
+[seoul-guide-prompt.js](../examples/server/seoul-guide-prompt.js).
+The model presets are in [agora.js](../examples/server/agora.js).
 
-For a custom signer, follow `examples/server/token.js`: the string-mode WHIP JWT
-has `version`, `appID`, `streamID`, `exp`, `action: 'pub'`, and `enableSubAuth: true`.
-It omits `uid`; the AIUI Agent's account travels in the URL's `stringuid` parameter.
-Sign HS256 with the certificate's text value, not hex-decoded bytes.
-The SDK constructs the duplex URL without a numeric `Uid` parameter.
+### Glasses app settings
 
-The reference server uses `ConvoAITokenBuilder.buildToken` from `agora-token`
-for the AI's exact string account, including ConvoAI, RTC and RTM services. It passes explicit account tokens to
-`agora-agents@2.12.0`; that version's automatic `AgentSession` token generation
-expects numeric UIDs. Stop and reconciliation requests obtain fresh tokens too.
-Update the client and backend together: older numeric-only clients cannot read
-string-account reservations.
+Edit your local copy of [configuration.js](../examples/agent/configuration.js) at
+`examples/agent/configuration.local.js`. The [build script](../scripts/pack-agent.js)
+copies it into the package as `configuration.js`.
 
-## Use your own backend
+| Name              | Default                                 | What it does                                                                                                                                |
+| ----------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `backendURL`      | `http://YOUR_LAN_SERVER_IP:8787`        | Gives the glasses a reachable backend address. Replace the placeholder with your computer's LAN IP.                                         |
+| `authorization()` | `Bearer REPLACE_WITH_BACKEND_API_TOKEN` | Returns the full `Authorization` header value. Keep the space after `Bearer`.                                                               |
+| `audioProfile`    | `low-bandwidth`                         | Caps microphone audio at 24 kb/s. `ultralow-bandwidth` requests 16 kHz capture and a 16 kb/s cap. `default` leaves the bitrate to the host. |
 
-Keep App Certificates and model API keys on the server. Replace the demo's shared
-token authorizer with your user authentication, returning a stable
-user ID. Check that user owns the session on every operation.
+The [walking directions settings](#walking-directions) are in the same file.
+Build and sync the app again after changing any setting.
 
-Use `createHttpVoiceBackend` if you implement the HTTP contract below. If your
-service already has another API, implement the `VoiceBackend` methods from
-[src/index.d.ts](../src/index.d.ts):
+Keep the configured AIX package private because it includes the backend token.
 
-| Method                                  | Responsibility                                                                        |
-| --------------------------------------- | ------------------------------------------------------------------------------------- |
-| `createSession({ signal })`             | Reserve credentials and return `{ id, whip, rtm?, lease? }`. Do not start the AI yet. |
-| `startAgent({ sessionId, signal })`     | Start the AI after the AIUI Agent's media is connected.                               |
-| `stopSession({ sessionId, signal })`    | Stop the AI and release the reservation. Also handle a start that finishes late.      |
-| `renewSession({ sessionId, signal })`   | Return `{ lease }`. Required if reservations include a lease.                         |
-| `getTranscripts({ sessionId, signal })` | Optional on-demand history. Live text uses the client's RTM subscription.             |
+## Public tool URL
 
-The optional history method returns normalized ASR/assistant messages. Live text
-does not use this method. No provider metadata or signing credentials are returned
-to the client.
+Set `VOICE_TOOLS_PUBLIC_URL` to the public HTTPS base URL of this backend, such as
+`https://guide.example.org`. The glasses can keep their LAN address in `backendURL`.
+
+Forward `POST /voice/sessions/{id}/tools/invoke` to the backend that created the session.
+Preserve the path, JSON body and `Authorization` header. The backend gives Agora a separate
+Bearer token for each session.
+
+If the app registers local tools without a public URL, the backend rejects the session with
+`503 LOCAL_TOOLS_UNAVAILABLE`. Set the URL or turn off directions in the app.
+
+## Walking directions
+
+Try a simulated walk from Gwanghwamun Square. Walking directions are off by default.
+
+The [glasses test](validation.md) covered only the simulated walk.
+Navigation from the wearer's real position is not implemented.
+
+### Enable the demo
+
+1. Give the backend a [public tool URL](#public-tool-url). For a quick test on port `8787`,
+   run this command in a separate terminal. Leave the tunnel running.
+
+   ```sh
+   npx cloudflared tunnel --protocol http2 --url http://localhost:8787
+   ```
+
+2. Set `VOICE_TOOLS_PUBLIC_URL` in `examples/server/.env` to your public HTTPS base URL.
+   If you started a tunnel, use the URL it printed.
+3. Set `directions: true` in `examples/agent/configuration.local.js`.
+4. Restart the backend with `npm run example:server`.
+5. [Build and sync the glasses app again](../README.md#2-build-and-sync-the-glasses-app).
+
+### Adjust the simulated walk
+
+Change these settings in `examples/agent/configuration.local.js` before building the app.
+
+| Name                  | Default                                      | What it does                                                                |
+| --------------------- | -------------------------------------------- | --------------------------------------------------------------------------- |
+| `directions`          | `false`                                      | Registers the `showRoute` and `stopRoute` tools when enabled.               |
+| `directionsStart`     | `{ latitude: 37.5759, longitude: 126.9769 }` | Sets the starting point for every route. The default is Gwanghwamun Square. |
+| `directionsWalkSpeed` | `6`                                          | Sets the simulated walking speed in metres per second.                      |
+
+### Follow a route
+
+Start a call. Ask “How do I get to Deoksugung Palace?”
+
+![Simulated walk with a right turn in 80 m and captions below the instructions](images/seoul-guide/08-walk.png)
+
+- The **left side of the lens** shows a map with the route.
+- The **right side** shows the turn arrow, distance to the next turn and next instruction.
+  The remaining distance and time appear below the instruction.
+- **Captions** continue below the directions. You can ask other questions while the map is open.
+
+Street names stay in Korean so you can match them to street signs.
+
+To stop, select **Stop route** or say “Stop the directions.”
+
+### Limits
+
+- The route service has no public transport data for Seoul. The demo supports walking only.
+- The map keeps north at the top. It cannot turn with the wearer. It shows an area at least
+  about 570 m wide.
+- [directions.js](../examples/server/directions.js) uses Nominatim for place search, Valhalla
+  for walking routes and OpenFreeMap for map tiles. These public services have request limits.
+  Use your own endpoints before serving real users.
 
 ## HTTP contract
 
-All operations use authenticated **POST requests** and return JSON. Audio and
-transcript operations have no body. Optional local tools use JSON payloads as
-described in [Local tools](local-tools.md).
-The standalone example serves `/voice/sessions`. A proxy prefix can be included
-in the client's `baseURL` if your proxy routes that prefix.
+Use these routes to trace a call in the backend log or implement a compatible backend.
+The [HTTP handler](../examples/server/http.js) accepts `POST` for every operation.
 
-### Reserve a session
+- The glasses send `Authorization: Bearer <BACKEND_API_TOKEN>`.
+- Agora sends the session's callback token to `/tools/invoke`.
+- Send `Content-Type: application/json` with a JSON body.
+- HTTP errors return `{ "error": "CODE" }`.
 
-`POST /voice/sessions` returns HTTP 201:
+### Session lifecycle
+
+The glasses reserve a session, connect audio and ask the backend to start the cloud agent.
+
+For a default call, send `POST /voice/sessions` without a body. An empty JSON object is invalid.
+
+```http
+POST /voice/sessions HTTP/1.1
+Host: guide.example.org
+Authorization: Bearer <BACKEND_API_TOKEN>
+Content-Length: 0
+```
+
+The backend returns HTTP 201 with a reservation. This example uses placeholder credentials.
 
 ```json
 {
-  "id": "a-server-generated-session-id",
+  "id": "<session-id>",
   "whip": {
-    "baseURL": "https://ap-webrtc-whip.ap.sd-rtn.com",
-    "channel": "aiui-server-generated-channel",
-    "uid": "aiui-server-generated-client",
-    "token": "temporary-whip-jwt",
-    "tokenExpiresAt": 1800000000000
+    "baseURL": "https://whip.example.org",
+    "channel": "aiui-<session-id>",
+    "uid": "aiui-<session-id>",
+    "token": "<whip-token>",
+    "tokenExpiresAt": 1893456600000
   },
-  "lease": {
-    "expiresAt": 1800000000000,
-    "renewAfterMs": 30000
-  }
-}
-```
-
-Generate channels and participant identities on the server. `tokenExpiresAt` is
-required by the HTTP adapter. HTTP timestamps are Unix **milliseconds**; JWT `exp`
-uses **seconds**. A lease is a reservation expiry that the client extends while
-active, so the backend can reclaim abandoned calls.
-
-### Manage the reserved session
-
-The following successful operations return HTTP 200:
-
-| Endpoint                    | Response                                                             | Behavior                                                                      |
-| --------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `/voice/sessions/:id/start` | `{ "agent": "running" }`                                             | Start at most one AI for repeated/concurrent requests. Reject ended sessions. |
-| `/voice/sessions/:id/stop`  | `{ "stopped": true }`                                                | Confirm cloud cleanup, including any pending start. Repeated stops are safe.  |
-| `/voice/sessions/:id/renew` | `{ "lease": { "expiresAt": 1800000000000, "renewAfterMs": 30000 } }` | Extend an active lease; reject ended sessions.                                |
-| `/voice/sessions/:id/token` | `{ "token": "fresh-whip-jwt", "tokenExpiresAt": 1800000000000 }`     | Issue fresh WHIP authorization for the reserved channel.                      |
-
-`agent: running` acknowledges startup; it is not a live status feed.
-The reference backend returns errors as `{ "error": "CODE" }` with a non-2xx
-status. The client exposes a safe `BACKEND` error; inspect server-side logs when
-you need the underlying reason.
-
-### Enable live text
-
-Enable Signaling for your Agora project in the Console. The reference backend
-starts the AI with `advanced_features.enable_rtm: true` and
-`parameters.data_channel: 'rtm'`, and signs the agent token with both RTC and RTM
-privileges. Use distinct string accounts for the user and AI.
-
-Include this additional field in the reservation response:
-
-```json
-{
   "rtm": {
-    "appId": "your-agora-app-id",
-    "channel": "reserved-channel",
-    "userId": "aiui-client-account",
-    "agentUserId": "agent-account",
-    "token": "temporary-client-rtm-token",
-    "tokenExpiresAt": 1800000000000
-  }
+    "appId": "<app-id>",
+    "channel": "aiui-<session-id>",
+    "userId": "aiui-<session-id>",
+    "agentUserId": "agent-<session-id>",
+    "token": "<signaling-token>",
+    "tokenExpiresAt": 1893456600000
+  },
+  "lease": { "expiresAt": 1893456090000, "renewAfterMs": 30000 }
 }
 ```
 
-The RTM channel and user account must match the WHIP reservation.
-`agentUserId` identifies the expected AI publisher. The client logs in and
-subscribes before calling `startAgent`; it accepts transcript messages from that
-publisher only.
+The glasses use the same channel and string account for WHIP and Signaling.
+The cloud agent uses `rtm.agentUserId`.
 
-`POST /voice/sessions/:id/rtm-token` returns
-`{ "token": "fresh-client-rtm-token", "tokenExpiresAt": 1800000000000 }`.
-Check ownership and lease validity before signing. The HTTP adapter uses the
-initial token for login and requests a fresh token when RTM signals expiry.
-Tokens belong to the client account; do not return the AI's token or signing
-certificate. A custom backend can provide a `rtm.token({ signal })` callback
-instead of the HTTP refresh endpoint.
+`tokenExpiresAt` and `expiresAt` are Unix timestamps in milliseconds.
+`renewAfterMs` tells the SDK how long to wait before renewing the lease.
 
-### Read history on demand
+To register local tools, send `{ "tools": [...] }` with their definitions.
+The backend confirms registration with `tools: true`.
 
-`POST /voice/sessions/:id/transcripts` returns HTTP 200:
+Only `gemini-live` adds `visionMode`, either `live` or `voice-only`.
 
-```json
-{
-  "transcripts": [
-    { "id": "user:1", "role": "user", "text": "Hello.", "interrupted": false },
-    { "id": "assistant:1", "role": "assistant", "text": "Hi!", "interrupted": false }
-  ]
-}
-```
+For all remaining routes, append the path to `/voice/sessions/{id}` using the reservation ID.
+Success returns HTTP 200. The following six routes take no request body.
 
-This optional endpoint reads the running AI's conversation history. It checks
-ownership and expiry before reading and checks again before returning. Concurrent
-reads for one reservation share one cloud request. Ended sessions cannot be read.
-A custom `VoiceBackend.getTranscripts({ sessionId, signal })` returns the message
-array directly, without the HTTP `transcripts` wrapper.
+| Path           | When to call                                             | Response                    |
+| -------------- | -------------------------------------------------------- | --------------------------- |
+| `/start`       | Start the cloud agent after audio connects.              | `{ agent: "running" }`      |
+| `/renew`       | Extend the lease after `renewAfterMs`.                   | `{ lease }`                 |
+| `/token`       | Refresh the WHIP token.                                  | `{ token, tokenExpiresAt }` |
+| `/rtm-token`   | Refresh the Signaling token.                             | `{ token, tokenExpiresAt }` |
+| `/transcripts` | Read up to 20 recent messages.                           | `{ transcripts }`           |
+| `/stop`        | Stop the session. Safe to retry while the record exists. | `{ stopped: true }`         |
 
-The AIUI Agent example uses RTM for live text and does not call this endpoint.
-History remains available for explicit reads and diagnostics. It is not a
-word-synchronized TTS transcript.
+### Walking directions and Live view
 
-## Before deploying
+The glasses call these routes during a running session.
 
-The included server uses **single-process, in-memory storage**. Its defaults are
-20 active sessions, a 90-second renewable lease, a 30-minute call limit, and a
-cleanup sweep every 10 seconds. These are example policies you can change in
-`createSessionService`, not SDK-wide or Agora guarantees.
+| Path     | JSON body                    | Response                                  |
+| -------- | ---------------------------- | ----------------------------------------- |
+| `/route` | `{ origin, destination }`    | A [walking route](api.md#walking-routes). |
+| `/view`  | `{ epoch, sequence, image }` | `{ accepted: true, epoch, sequence }`     |
 
-For production, store session ownership, channel/UIDs, cloud `agent_id`, pending
-starts, and cleanup state durably. Coordinate repeated operations across server
-instances and run cleanup independently of client requests. Reconcile uncertain
-starts by the reserved channel and allow for delayed cloud visibility.
+To turn off [Live view](api.md#live-view), send the current `epoch` and `sequence: 0`.
+Omit `image`.
 
-Retain failed stops for retry. A process restart loses this example's in-memory
-records. Client unload or a lost response can also prevent final cleanup from
-being confirmed. Token expiry and the AI's 60-second idle timeout are not
-substitutes for backend cleanup or a guaranteed maximum call duration.
+### Tool relay
 
-Next: [client API](api.md) · [troubleshooting](troubleshooting.md)
+Agora calls `/tools/invoke`. The glasses call `/tools/next` and `/tools/result` for local tools.
 
-## Local tool delivery
+| Path            | Request body                                             | Response                                                        |
+| --------------- | -------------------------------------------------------- | --------------------------------------------------------------- |
+| `/tools/invoke` | `{ id, name, arguments }`                                | `{ ok: true, result }` or `{ ok: false, error }`                |
+| `/tools/next`   | None                                                     | `{ call }` or `{ call: null }` after a wait of up to 10 seconds |
+| `/tools/result` | `{ id, ok: true, result }` or `{ id, ok: false, error }` | `{ accepted: true }`                                            |
 
-Set `VOICE_TOOLS_PUBLIC_URL` to this backend's public HTTPS base URL. Client tool
-registration adds `{ "tools": [{ "name", "description", "parameters" }] }` to the
-session reservation request (use actual values, not this abbreviated shape).
-The reservation must return `tools: true`. The SDK will refuse to enable tools if
-that acknowledgement is missing.
+Each local call includes `id`, `name`, `arguments` and `expiresAt`. Return the same `id` with the result.
 
-| Route                              | Request / response                                                                                                                                              |
-| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/voice/sessions/:id/tools/next`   | Bodyless, owner-authenticated; waits up to ten seconds, returns `{ "call": null }` or `{ "call": { "id", "name", "arguments", "expiresAt" } }`.                 |
-| `/voice/sessions/:id/tools/result` | Owner-authenticated; accepts `{ "id", "ok": true, "result" }` or `{ "id", "ok": false, "error" }`; returns `{ "accepted": true }`.                              |
-| `/voice/sessions/:id/tools/invoke` | Agora callback only; requires the session-specific credential generated by the server, accepts `{ "id", "name", "arguments" }`, and waits for the local result. |
+The backend handles `inspectLiveView` itself.
 
-The field-only objects in this table describe shapes. Send valid JSON with actual
-values and `Content-Type: application/json`. Bodies are capped at 64 KiB while
-receiving; tool calls/results have a tighter 8 KiB cap. Callback URLs and credentials
-come from trusted server configuration, never from the client's tool declaration.
+## Deployment
+
+The demo uses one shared token. For deployment, serve the backend over HTTPS.
+Authenticate each user.
+Return a stable user ID from the authorizer so the backend can check session ownership.
+
+The [session service](../examples/server/sessions.js) keeps its records in one process.
+
+| Limit                             | Default                        |
+| --------------------------------- | ------------------------------ |
+| Active sessions                   | 20                             |
+| Session lease                     | 90 seconds, renewed by the SDK |
+| Maximum session duration          | 30 minutes from reservation    |
+| WHIP and Signaling token lifetime | 10 minutes                     |
+| Cleanup interval                  | 10 seconds                     |
+
+The backend checks for expired sessions and retries unconfirmed stops at each cleanup interval.
+A restart loses the records. Persist session and agent IDs so cleanup can resume after a restart.
+Route callbacks to the process that owns the session or share the records across processes.

@@ -2,12 +2,8 @@ import { AgentPresets, AgoraClient, Area, GeminiLive } from 'agora-agents';
 import agoraToken from 'agora-token';
 import { isAgoraUid } from '../../src/agora.js';
 import { historySnapshot } from '../../src/transcripts.js';
-import { errorInfo, redactDiagnostics } from './logging.js';
-import {
-  guideInstructions,
-  seoulGuideGreeting,
-  seoulGuideInstructions,
-} from './seoul-guide-prompt.js';
+import { errorInfo } from './logging.js';
+import { guideInstructions, seoulGuideGreeting } from './seoul-guide-prompt.js';
 
 const { ConvoAITokenBuilder } = agoraToken;
 
@@ -15,33 +11,21 @@ const { ConvoAITokenBuilder } = agoraToken;
 export function createAgoraAgentFactory({
   appId,
   certificate,
-  pipelineId,
-  seoulGuide = false,
-  profile = seoulGuide ? 'seoul-guide' : 'pipeline',
+  profile = 'seoul-guide',
   geminiApiKey,
   geminiModel,
   area = 'AP',
-  enableRtm = false,
   enableInterruption,
-  asrLanguage,
   log = () => {},
 }) {
-  if (!['seoul-guide', 'pipeline', 'gemini-live'].includes(profile))
-    throw new TypeError('Set AGORA_AGENT_PROFILE to seoul-guide, pipeline or gemini-live.');
+  if (!['seoul-guide', 'gemini-live'].includes(profile))
+    throw new TypeError('Set AGORA_AGENT_PROFILE to seoul-guide or gemini-live.');
   if (profile === 'gemini-live' && !geminiApiKey?.trim())
     throw new TypeError('Set GEMINI_API_KEY for the gemini-live profile.');
-  if ((profile === 'pipeline' && !pipelineId) || !['AP', 'CN', 'US', 'EU'].includes(area))
-    throw new TypeError('Set AGORA_PIPELINE_ID and a valid AGORA_AREA.');
+  if (!['AP', 'CN', 'US', 'EU'].includes(area))
+    throw new TypeError('Set AGORA_AREA to AP, CN, US or EU.');
   if (enableInterruption !== undefined && typeof enableInterruption !== 'boolean')
     throw new TypeError('enableInterruption must be a boolean.');
-  if (
-    asrLanguage !== undefined &&
-    (typeof asrLanguage !== 'string' ||
-      !asrLanguage.trim() ||
-      asrLanguage.length > 64 ||
-      /[\r\n]/.test(asrLanguage))
-  )
-    throw new TypeError('Provide a valid ASR language.');
   if (profile === 'gemini-live' && geminiModel?.trim() === 'gemini-4-live')
     throw new TypeError(
       'gemini-4-live needs the Gemini 4 preview gateway. This recipe uses the Agora production adapter.',
@@ -59,25 +43,22 @@ export function createAgoraAgentFactory({
         }).toConfig()
       : undefined;
   function modelProperties(tools) {
+    const uses = (name) => tools.some((tool) => tool.function?.name === name);
+    const directions = uses('showRoute');
     if (gemini) {
-      const live = tools.some((tool) => tool.function?.name === 'inspectLiveView');
+      const live = uses('inspectLiveView');
       return {
         mllm: {
           ...gemini,
           enable: true,
           params: {
             ...gemini.params,
-            instructions: guideInstructions(live ? 'live' : 'voice-only'),
+            instructions: guideInstructions(live ? 'live' : 'voice-only', { directions }),
           },
           ...(tools.length ? { tools } : {}),
         },
       };
     }
-    if (profile === 'pipeline')
-      return {
-        ...(tools.length ? { llm: { tools } } : {}),
-        ...(asrLanguage ? { asr: { language: asrLanguage } } : {}),
-      };
     return {
       asr: {
         vendor: 'deepgram',
@@ -88,7 +69,7 @@ export function createAgoraAgentFactory({
         system_messages: [
           {
             role: 'system',
-            content: seoulGuideInstructions,
+            content: guideInstructions('photo', { directions }),
           },
         ],
         max_history: 15,
@@ -110,38 +91,6 @@ export function createAgoraAgentFactory({
     appCertificate: certificate,
     timeoutInSeconds: 15,
     maxRetries: 0,
-    fetch: async (url, options) => {
-      const path = new URL(String(url));
-      if (!path.pathname.endsWith('/join')) return globalThis.fetch(url, options);
-      const startedAt = Date.now();
-      let body;
-      try {
-        body = JSON.parse(options.body);
-      } catch {
-        body = '(request body unavailable)';
-      }
-      const context = {
-        sessionName: body?.name,
-        channel: body?.properties?.channel,
-        url: `${path.origin}${path.pathname}`,
-        method: options.method,
-      };
-      log('agent.http_request', {
-        ...context,
-        body: redactDiagnostics(body, [certificate, gemini?.api_key]),
-      });
-      try {
-        return await globalThis.fetch(url, options);
-      } catch (error) {
-        log('agent.transport_failed', {
-          ...context,
-          responseReceived: false,
-          durationMs: Date.now() - startedAt,
-          ...errorInfo(error),
-        });
-        throw error;
-      }
-    },
   });
   return ({ sessionId, channel, uid, botUid, maxDurationSeconds, tools = [] }) => {
     if (
@@ -157,7 +106,7 @@ export function createAgoraAgentFactory({
       throw new TypeError('The cloud agent duration must be a positive number of seconds.');
     }
     const lifetime = Math.min(maxDurationSeconds, 86400);
-    // AgentSession 2.12 auto-token generation parses agentUid as an integer.
+    // AgentSession 2.16 auto-token generation parses agentUid as an integer.
     // The generated REST client accepts an explicit account token without that conversion.
     const token = () => {
       const value = ConvoAITokenBuilder.buildToken(
@@ -189,26 +138,23 @@ export function createAgoraAgentFactory({
       },
       async start() {
         const startedAt = Date.now();
-        let rtcToken;
-        let responseLogged = false;
+        let status;
         log('agent.starting', {
           sessionId,
           channel,
           uid,
           botUid,
-          pipelineId,
+          profile,
           area,
-          rtm: enableRtm,
           cloudEndpoint: client.getCurrentURL(),
         });
         try {
-          rtcToken = token();
+          const rtcToken = token();
           const { data: result, rawResponse } = await client.agents
             .start(
               {
                 appid: appId,
                 name: `aiui-${sessionId}`,
-                ...(profile === 'pipeline' && { pipeline_id: pipelineId }),
                 ...(profile === 'seoul-guide' && {
                   preset: [
                     AgentPresets.asr.deepgramNova3,
@@ -225,15 +171,11 @@ export function createAgoraAgentFactory({
                   ...(enableInterruption === undefined
                     ? {}
                     : { interruption: { enable: enableInterruption } }),
-                  ...(enableRtm || tools.length
-                    ? {
-                        advanced_features: {
-                          ...(enableRtm ? { enable_rtm: true } : {}),
-                          ...(tools.length ? { enable_tools: true } : {}),
-                        },
-                      }
-                    : {}),
-                  ...(enableRtm ? { parameters: { data_channel: 'rtm' } } : {}),
+                  advanced_features: {
+                    enable_rtm: true,
+                    ...(tools.length ? { enable_tools: true } : {}),
+                  },
+                  parameters: { data_channel: 'rtm' },
                   ...modelProperties(tools),
                   idle_timeout: 60,
                 },
@@ -241,15 +183,8 @@ export function createAgoraAgentFactory({
               { headers: { Authorization: `agora token=${rtcToken}` } },
             )
             .withRawResponse();
-          log('agent.start_response', {
-            sessionId,
-            channel,
-            status: rawResponse.status,
-            body: redactDiagnostics(result, [certificate, rtcToken, gemini?.api_key]),
-            durationMs: Date.now() - startedAt,
-          });
-          responseLogged = true;
-          agentId = result.agent_id;
+          status = rawResponse.status;
+          agentId = result?.agent_id;
           if (!agentId) throw new Error('The cloud did not return an agent ID.');
           log('agent.started', {
             sessionId,
@@ -257,24 +192,17 @@ export function createAgoraAgentFactory({
             uid,
             botUid,
             agentId,
+            status,
             durationMs: Date.now() - startedAt,
           });
         } catch (error) {
-          if (!responseLogged)
-            log('agent.start_response', {
-              sessionId,
-              channel,
-              responseReceived: Number.isInteger(error.statusCode),
-              status: error.statusCode ?? null,
-              body: redactDiagnostics(error.body ?? null, [certificate, rtcToken, gemini?.api_key]),
-              ...errorInfo(error),
-            });
           log('agent.start_failed', {
             sessionId,
             channel,
             durationMs: Date.now() - startedAt,
             cloudEndpoint: client.getCurrentURL(),
             ...errorInfo(error),
+            ...(status && { upstreamStatus: status }),
           });
           // A lost HTTP response does not prove that the cloud failed to create the agent.
           uncertainUntil = Date.now() + 60_000;

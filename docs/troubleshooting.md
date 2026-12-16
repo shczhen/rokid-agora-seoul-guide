@@ -1,104 +1,52 @@
-# Troubleshooting
+# Troubleshooting Seoul Guide
 
-[简体中文](zh/troubleshooting.md) · [All docs](README.md)
+## The app is missing or still shows an older build
 
-Start by reading the state while the problem is happening:
+Check that Hi Rokid and Studio use the same Rokid Global account. In **Device Debug**, check the
+uploaded package and version. Give each build a new filename. Wear the glasses and select
+**Update glasses resources** in Hi Rokid. See the [installation steps](../README.md).
 
-```js
-console.log(voice.getState());
-```
+## Let’s talk fails or stays on Connecting
 
-For a managed call, look for `media: connected`, `agent: running`, and
-`audio: running`. These describe different parts of the call. They do not alone
-prove that the AI's reply is audible.
+Start `npm run example:server` and watch for `http.request` when you tap **Let’s talk**.
 
-## The AIUI Agent cannot connect
+- **No request.** Check `backendURL` in `examples/agent/configuration.local.js`. Use the
+  computer's LAN address and port. On the glasses, `localhost` refers to the glasses.
+  Check Wi-Fi and the firewall. Rebuild and sync after changing app settings.
+- **401 on `/voice/sessions`.** Make sure `authorization()` returns `Bearer ` followed by
+  the server's `BACKEND_API_TOKEN`. Restart the backend after editing `.env`.
+- **201 but no `/start`.** Allow microphone access. Check that the Agora project has duplex
+  WHIP enabled and that `AGORA_WHIP_BASE_URL` matches the project.
+- **502 on `/start`.** Find `agent.start_failed` for the session. Check the upstream status,
+  App ID, App Certificate, area and Conversational AI access.
 
-| Symptom                 | First checks                                                                                                                   |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `UNSUPPORTED`           | Use an Ink build with WHIP, WebRTC, audio, and microphone support. Installing this package in a regular browser is not enough. |
-| `BACKEND`               | Confirm the server is running, its URL is reachable, and the Authorization header matches your authentication.                 |
-| Browser request blocked | Check HTTPS and `ALLOWED_ORIGINS`. Use the Web host's exact origin.                                                            |
-| `MICROPHONE`            | Allow recording in both the host and operating system; check that the input device is available.                               |
-| `MEDIA` / `TIMEOUT`     | Check the enabled Agora WHIP endpoint, project access, network, channel, and fresh JWT.                                        |
-| AI startup fails        | Check the backend's App ID, Certificate, area, pipeline ID, and cloud response.                                                |
+## Captions lag or photos are unavailable
 
-On a phone, `127.0.0.1` is the phone itself. Use a reachable HTTPS backend.
-After a failed call, create a new session; reusing the old object does not retry.
+Choose **Back to live** if you are reading earlier turns. If only completed turns appear, the
+app may be reading history while it waits for RTM. Confirm that the project has Signaling enabled.
+End the call and try again. **Take photo** needs an active RTM connection even if history is visible.
 
-## It connects, but I cannot hear the AI
+Allow camera access and face a well-lit subject. Keep it in view while **Taking photo…** appears.
+Wait for **Photo received. Ask your question.** before speaking. If the glasses report that
+photos need a newer system, update the glasses software.
 
-1. Confirm `audio` is `running`. If suspended, bring Ink to the foreground and tap
-   the example's resume control, or call `resumeAudio()` from a user action.
-2. Check speaker mute, SDK volume, system volume, and the selected output device.
-3. Speak and watch the local meter. If it stays silent, check input device and mute.
-4. Check the remote meter while expecting a reply. A moving remote meter with no
-   audible sound points toward playback; a silent meter needs further checks.
-5. Test the same published agent in Studio. Confirm its language and voice services work.
+## The guide cannot show a route
 
-If you manage credentials yourself, use the same channel, a client **string UID**,
-and a different AI string UID. Set `enable_string_uid: true` and subscribe to the
-exact client account in `remote_rtc_uids`. See [identity and tokens](backend.md#identity-and-tokens).
-The managed reference backend does this automatically.
+If reservation fails with `LOCAL_TOOLS_UNAVAILABLE`, set the [public tool URL](backend.md#public-tool-url)
+or disable `directions` in the app. If the call starts but the map never opens, check for
+`/tools/invoke` and then `/route` in the backend log. For `PLACE_NOT_FOUND`, try a nearby landmark
+and include the district. The demo advances automatically from a fixed start.
 
-No welcome message is required: some pipelines wait for you to speak first.
-`agent: running` only acknowledges the start request; it does not monitor the AI's
-ongoing health. If needed, use `getStats()` to check received audio packets alongside
-cloud conversation history. Packet counts alone do not confirm audible speech.
+## Live view is missing
 
-## The AI stops halfway through a reply
+Gemini Live was not tested on the glasses. The `gemini-live` profile needs `GEMINI_API_KEY`.
+Without `VOICE_TOOLS_PUBLIC_URL` the server offers voice and captions only.
+Restart the backend and start a new call after changing the [configuration](backend.md#setup).
 
-Check `audio` and `media` at the moment it stops:
+## A call ends unexpectedly
 
-- **`audio: suspended`:** the host has paused local audio. Bring the AIUI Agent forward
-  and resume from a tap. The media connection can remain connected during this pause.
-- **`media: disconnected`:** the media path has been interrupted. Wait for recovery;
-  a terminal failure ends the session. Start a new session to retry afterward.
-- **Both still running/connected:** compare with headphones and with the microphone
-  muted during one reply. This helps distinguish playback/focus issues from sound
-  returning through the microphone or cloud turn interruption. Check the pipeline's
-  interruption settings and cloud history before changing them.
+Check the last `/renew` response. The server expires a lease after 90 seconds without renewal.
+Sessions end after 30 minutes at most. The cloud agent also has a 60-second idle timeout.
 
-A pause alone does not identify the cause. Repeated early reply cutoffs in the
-native demo are still under investigation; see [verification scope](validation.md#real-cloud-results).
-
-## A call ends after a while
-
-Look for `error.code`, especially `LEASE`. The reference backend requires regular
-renewal, has a 30-minute call limit, and starts the AI with a 60-second idle timeout.
-These are separate from media connectivity and token expiry. If you need different
-limits, adjust your backend policy and cloud configuration.
-
-## Do I need a backend running on my computer?
-
-Only for the local reference setup. A deployed AIUI Agent uses your HTTPS service.
-If another system already starts the AI and issues temporary credentials,
-[direct mode](integration.md#use-existing-temporary-credentials) connects without
-a session backend at runtime. Keep signing certificates off the client.
-
-## Can I add captions, messages, or tools?
-
-The SDK receives live ASR and AI reply text through RTM. It displays partial
-results without polling history. Playback-synchronized word captions, general
-chat message sending and AI semantic events need additional integration. [Local tools](local-tools.md) require a public HTTPS callback.
-Audio transport does not itself create a messaging channel.
-
-## ASR text appears slowly
-
-Check `getTranscriptState().status` first. If connected, partial results should
-appear as RTM delivers them; the client does not wait for `final: true`.
-ASR language, model processing, upstream audio buffering and network delay still
-affect the first recognized words. Use a recognition language matching the user,
-for example `asr.language: 'zh-CN'` for Chinese ARES. Some vendors use a separate
-`asr.params.language` that overrides it. Change the session or pipeline setting;
-do not add history polling or artificial character-by-character animation.
-
-## What should I include in a support report?
-
-Include the SDK version, Ink host/build, operating system, steps, timestamp with
-time zone, and state snapshots before/after the failure. For Agora investigations,
-also provide the channel and the cloud start response's **`agent_id`** from your
-backend. The local reservation `id` and cloud `agent_id` are different identifiers.
-
-Do not include App Certificates, access tokens, or model keys. The SDK does not
-automatically collect logs or expose the cloud agent ID in `getState()`.
+For a support report, include the time and time zone, the steps, `sessionId` and, if available,
+`agentId` from `agent.started`. Leave out tokens, certificates, model keys and images.

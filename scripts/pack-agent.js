@@ -7,7 +7,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const app = fileURLToPath(new URL('../examples/agent/', import.meta.url));
-const output = path.resolve(process.argv[2] || 'seoul-guide.aix');
+// Rokid AIUI Studio keeps the first package it saw under a file name. A later upload with the
+// same name is saved with the old checksum, and the glasses then keep the old build.
+const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
+const output = path.resolve(process.argv[2] || `seoul-guide-${stamp}.aix`);
 const stage = await mkdtemp(path.join(tmpdir(), 'seoul-guide-'));
 try {
   // Each build uses a fresh staging directory but shares the project's AIX identity.

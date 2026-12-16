@@ -1,23 +1,72 @@
-// Exercise the real call page and gestures without a network session.
-export const localCallTransport = `
+// A stand-in for lib/agora-aiui/voice.js. The real call page and gestures run without a network
+// session. Captions arrive as they do on the glasses: pushed by the session, never polled.
+//   visionMode: reservation value ('live' for the Gemini profile; omit for single photos)
+//   messages:   caption snapshot to push
+//   show:       when to push it: 'start' (once the call runs), 'frame' (first Live view frame)
+//   speaking:   report a loud remote level after the push, so the page shows Speaking
+//   route:      { destination, data }: the AI calls showRoute and the backend returns `data`
+export function fixtureVoice({ visionMode, messages = [], show, speaking = false, route } = {}) {
+  return `
+const config = ${JSON.stringify({ visionMode, messages, show, speaking, route })};
+let shown = false;
+let announce = () => {};
+function push() {
+  if (shown || !config.messages.length) return;
+  shown = true;
+  announce();
+}
+export function createWorkerTranscripts() { return {}; }
 export function createHttpVoiceBackend() {
   return {
-    async createSession() { return { id: 'label-check', captionMode: 'relay' }; },
-    getCaptions() { return new Promise(() => {}); },
+    async createSession() {
+      return { id: 'fixture', ...(config.visionMode ? { visionMode: config.visionMode } : {}) };
+    },
+    async findRoute() { return config.route.data; },
+    async updateView({ epoch, sequence, image }) {
+      if (config.show === 'frame' && sequence > 0 && image?.length) push();
+      return { accepted: true, epoch, sequence };
+    },
   };
 }
-export function createAgoraVoiceSession({ backend }) {
-  let lifecycle = 'idle', notify;
+export function createAgoraVoiceSession({ backend, tools = [] }) {
+  let lifecycle = 'idle';
+  const listeners = new Map();
+  const notify = (type) => { for (const listener of listeners.get(type) || []) listener(); };
+  announce = () => notify('transcriptchange');
   return {
-    addEventListener(_, listener) { notify = listener; },
-    removeEventListener() {},
+    addEventListener(type, listener) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(listener);
+    },
+    removeEventListener(type, listener) { listeners.get(type)?.delete(listener); },
     getState() { return { lifecycle, audio: 'running', media: 'connected' }; },
-    getAudioLevels() { return { local: -60, remote: -60 }; },
+    getAudioLevels() { return { local: -60, remote: shown && config.speaking ? -20 : -60 }; },
     async getTranscripts() { return []; },
-    async start() { await backend.createSession({}); lifecycle = 'running'; notify(); },
-    async stop() { await new Promise((resolve) => setTimeout(resolve, 180)); lifecycle = 'stopped'; notify(); },
+    getTranscriptSnapshot() { return shown ? config.messages : []; },
+    getTranscriptState() { return { status: 'connected', error: null }; },
+    async sendImage() { return { received: true }; },
+    async start() {
+      await backend.createSession({});
+      lifecycle = 'running';
+      notify('statechange');
+      if (config.show === 'start') setTimeout(push, 300);
+      const showRoute = tools.find((tool) => tool.name === 'showRoute');
+      if (config.route && showRoute)
+        setTimeout(() => {
+          const { signal } = new AbortController();
+          void showRoute.execute({ destination: config.route.destination }, { signal });
+        }, 700);
+    },
+    async stop() {
+      await new Promise((resolve) => setTimeout(resolve, 180));
+      lifecycle = 'stopped';
+      notify('statechange');
+    },
   };
 }`;
+}
+
+export const localCallTransport = fixtureVoice();
 
 // Runs inside the browser. Read actual pixels after Ink has painted the page.
 export async function checkActionLabels(view, canvas) {

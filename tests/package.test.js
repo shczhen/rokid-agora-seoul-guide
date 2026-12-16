@@ -47,5 +47,7 @@ test('the packed SDK installs as a self-contained Ink package', async (t) => {
   assert.equal(typeof voice.createWorkerTranscripts, 'function');
   const worker = await readFile(path.join(installed, 'src/worker.js'), 'utf8');
   assert.match(worker, /\.\/rtm-vendor\.js/);
+  // The Worker wraps the RTM handle. It must expose image sending, not only captions.
+  assert.match(worker, /sendImage: \(image\) => handle\.sendImage\(image\)/);
   assert((await readFile(path.join(installed, 'src/rtm-vendor.js'), 'utf8')).includes('AgoraRTM'));
 });

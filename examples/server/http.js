@@ -1,6 +1,6 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { ServiceError } from './sessions.js';
-import { maxFrameBytes, maxPhotoBytes } from './photo-format.js';
+import { maxFrameBytes } from './photo-format.js';
 import { errorInfo } from './logging.js';
 
 /** Bound request bodies before buffering, including requests using chunked transfer. */
@@ -131,38 +131,38 @@ export function createVoiceHandler({ service, authorize, allowedOrigins = [], lo
         const relay = service.authorizeToolCall(toolRoute[1], request.headers.authorization);
         return reply(200, await relay.invoke(await readBody(request)));
       }
-      const imageRoute = /^\/voice\/sessions\/([\da-f-]{36})\/(photo|view)$/.exec(path);
+      const viewRoute = /^\/voice\/sessions\/([\da-f-]{36})\/view$/.exec(path);
+      const routeRoute = /^\/voice\/sessions\/([\da-f-]{36})\/route$/.exec(path);
       const hasBody =
         request.headers['transfer-encoding'] || Number(request.headers['content-length'] ?? 0) > 0;
-      if (hasBody && path !== '/voice/sessions' && toolRoute?.[2] !== 'result' && !imageRoute) {
+      if (
+        hasBody &&
+        path !== '/voice/sessions' &&
+        toolRoute?.[2] !== 'result' &&
+        !viewRoute &&
+        !routeRoute
+      ) {
         response.setHeader('Connection', 'close');
         throw new ServiceError(413, 'BODY_NOT_ALLOWED');
       }
       const owner = await authorize(request);
       if (typeof owner !== 'string' || !owner) throw new ServiceError(401, 'UNAUTHORIZED');
-      if (imageRoute) {
-        const limit = imageRoute[2] === 'view' ? maxFrameBytes : maxPhotoBytes;
-        const body = await readBody(request, Math.ceil(limit / 3) * 4 + 128, 15000);
-        if (imageRoute[2] === 'view')
-          return reply(200, service.updateView(imageRoute[1], owner, body));
-        if (
-          typeof body?.image !== 'string' ||
-          Object.keys(body).some((key) => key !== 'image' && key !== 'photoTrial')
-        )
-          throw new ServiceError(400, 'INVALID_PHOTO');
+      if (viewRoute) {
+        const body = await readBody(request, Math.ceil(maxFrameBytes / 3) * 4 + 128, 15000);
+        return reply(200, service.updateView(viewRoute[1], owner, body));
+      }
+      if (routeRoute)
         return reply(
           200,
-          await service.sendPhoto(imageRoute[1], owner, body.image, body.photoTrial),
+          await service.findRoute(routeRoute[1], owner, await readBody(request, 2048)),
         );
-      }
       if (path === '/voice/sessions') {
         const body = hasBody ? await readBody(request) : {};
         if (
           !body ||
           typeof body !== 'object' ||
           Array.isArray(body) ||
-          Object.keys(body).some((key) => key !== 'tools' && key !== 'captionMode') ||
-          (Object.hasOwn(body, 'captionMode') && body.captionMode !== 'relay') ||
+          Object.keys(body).some((key) => key !== 'tools') ||
           (Object.hasOwn(body, 'tools') && !Array.isArray(body.tools)) ||
           (hasBody && !Object.keys(body).length)
         )
@@ -183,21 +183,10 @@ export function createVoiceHandler({ service, authorize, allowedOrigins = [], lo
         );
       }
       const match =
-        /^\/voice\/sessions\/([\da-f-]{36})\/(start|stop|renew|token|rtm-token|transcripts|captions)$/.exec(
+        /^\/voice\/sessions\/([\da-f-]{36})\/(start|stop|renew|token|rtm-token|transcripts)$/.exec(
           path,
         );
       if (!match) throw new ServiceError(404, 'NOT_FOUND');
-      if (match[2] === 'captions') {
-        const values = url.searchParams.getAll('after');
-        if (values.length !== 1 || !/^\d{1,16}$/.test(values[0]))
-          throw new ServiceError(400, 'INVALID_CAPTION_REVISION');
-        return reply(
-          200,
-          await waitForClient(response, (signal) =>
-            service.getLiveCaptions(match[1], owner, Number(values[0]), signal),
-          ),
-        );
-      }
       const operations = {
         start: 'startAgent',
         stop: 'stopSession',

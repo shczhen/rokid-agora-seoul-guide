@@ -1,289 +1,205 @@
-# Client API reference
+# Seoul Guide SDK reference
 
-[简体中文](zh/api.md) · [All docs](README.md)
+Follow one call through the [glasses page](../examples/agent/pages/call/index.ink).
+The examples are excerpts from its page methods. The app bundles the [voice SDK](../src/voice.js)
+when you [build the AIX package](../README.md#2-build-and-sync-the-glasses-app).
 
-Use the [integration guide](integration.md) for a complete page example.
-This page describes the public client API; TypeScript users can also read
-[src/index.d.ts](../src/index.d.ts).
+## Start a call
 
-## Create a session
+Create the backend client once when the page loads. Create a new voice session for each call.
 
-```js
-const voice = createAgoraVoiceSession({ backend, timeout: 30000 });
-```
+### Create the backend client
 
-`createAgoraVoiceSession(options)` returns an `AgoraVoiceSession`, an `EventTarget`.
-`new AgoraVoiceSession(options)` is equivalent. Choose exactly one of `backend`
-or `connection`.
-
-| Option           | Meaning                                                                                                         | Default       |
-| ---------------- | --------------------------------------------------------------------------------------------------------------- | ------------- |
-| `tools`          | Local tool definitions and execute functions; requires a compatible backend. See [Local tools](local-tools.md). | `[]`          |
-| `backend`        | A `VoiceBackend` that reserves credentials and starts/stops the AI.                                             | —             |
-| `connection`     | An `AgoraConnection`, or `async ({ signal }) => connection`. Connects audio only.                               | —             |
-| `timeout`        | Total startup deadline in milliseconds.                                                                         | `15000`       |
-| `cleanupTimeout` | Deadline for each independent cleanup operation, in milliseconds.                                               | `5000`        |
-| `microphoneMode` | `full-duplex`, or `half-duplex` to pause microphone transmission during AI replies.                             | `full-duplex` |
-
-Both deadlines must be positive finite numbers. The session owns the microphone
-tracks and audio context it creates; this version does not accept caller-provided
-streams or audio contexts.
-
-## Start and stop
-
-### `start({ signal? })`
-
-Returns `Promise<Readonly<VoiceState>>`. Call from a user's tap/click.
-It prepares audio, obtains credentials, opens the microphone, connects media,
-and then starts the AI when using a backend. Failure rejects with an
-`AgoraVoiceError` and attempts cleanup.
-
-`signal` cancels startup only. To end an established call, use `stop()`.
-Repeated starts return the same startup promise. Each instance is single-use;
-create a new instance after stop or failure.
-
-The resolved value is a state snapshot, not Agora's cloud `agent_id`. The backend
-receives that ID from Agora's start response and should retain it for cleanup and
-support requests.
-
-### `stop()`
-
-Stops microphone capture immediately, then returns a
-`Promise<Readonly<VoiceCleanupReport>>` for media, audio, and backend cleanup.
-Safe to call repeatedly; repeated calls return the same cleanup promise.
-Call from your End button and page unload handler.
+In `onLoad()`, the page reads the [glasses app settings](backend.md#glasses-app-settings).
+It also prepares the `transcripts` Agent Worker for live captions and photos.
 
 ```js
-const cleanup = await voice.stop();
-console.log(cleanup); // { media, audio, backend }
-```
+import {
+  createAgoraVoiceSession,
+  createHttpVoiceBackend,
+  createWorkerTranscripts,
+} from '../../lib/agora-aiui/voice.js';
+import configuration from '../../configuration.js';
+import { createRouteTool, createStopRouteTool } from './tools.js';
 
-Each result is `complete`, `failed`, `timeout`, or `not-needed`. If backend cleanup
-fails or times out, the backend must still reclaim the cloud AI. `media: complete`
-means the local WHIP close finished; it does not confirm remote resource deletion.
-
-## Observe state
-
-```js
-voice.addEventListener('statechange', () => {
-  const state = voice.getState();
-  console.log(state.media, state.audio, state.error?.message);
+// Inside onLoad()
+this.backend = createHttpVoiceBackend({
+  baseURL: configuration.backendURL,
+  allowPrivateHttp: true,
+  authorization: configuration.authorization,
 });
-```
-
-`getState()` returns a read-only snapshot. Read it inside the event handler;
-`statechange` does not carry a custom state payload. Snapshots exclude tokens,
-endpoints, and raw backend responses. The SDK does not log automatically.
-
-| Field                              | Values / meaning                                                                                                    |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `lifecycle`                        | `idle`, `starting`, `running`, `stopping`, `stopped`, `failed`. Overall call progress.                              |
-| `media`                            | `new`, `connecting`, `connected`, `disconnected`, `failed`, `closed`. Actual media transport.                       |
-| `agent`                            | `not-managed`, `idle`, `starting`, `running`, `stopped`, `unknown`. Backend acknowledgement of cloud AI operations. |
-| `audio`                            | `running`, `suspended`, `closed`. Local audio context; `closed` before creation too.                                |
-| `microphoneMuted` / `speakerMuted` | Boolean mute states, initially `false`.                                                                             |
-| `microphoneSuppressed`             | Automatic microphone gate used by half-duplex mode, independent of manual mute.                                     |
-| `volume`                           | Speaker volume from `0` to `1`, initially `1`.                                                                      |
-| `error`                            | `null` or `{ code, message }`. The message is suitable for display.                                                 |
-| `cleanup`                          | `null` until cleanup completes, then the cleanup report.                                                            |
-
-Do not use `lifecycle: running` or `agent: running` alone to display “audio connected.”
-`agent` does not report whether the AI is currently alive or speaking. Temporary
-media disconnections may recover; terminal failure triggers cleanup. There is no
-automatic recreation of media sessions or cloud-agent health monitoring in this version.
-RTM text connectivity is reported separately by `getTranscriptState()`.
-
-## Control audio
-
-| Method                        | Effect                                                                                          |
-| ----------------------------- | ----------------------------------------------------------------------------------------------- |
-| `setMicrophoneMuted(boolean)` | Enable/disable the local audio tracks without ending the call.                                  |
-| `setSpeakerMuted(boolean)`    | Mute playback; the remote meter continues measuring incoming audio.                             |
-| `setVolume(number)`           | Set volume in `[0, 1]`. Unmuting restores the chosen volume. Invalid values throw `RangeError`. |
-| `resumeAudio()`               | Return a promise for resuming playback. Call from a user action.                                |
-| `getAudioLevels()`            | Return `{ local, remote }`, each in `[-60, 0]` dBFS. `-60` represents silence.                  |
-| `getStats()`                  | Return `Promise<RTCStatsReport>` for the current peer connection.                               |
-
-Levels are measured at most five times per second. Suspended audio reads as
-silence. The remote meter measures before speaker volume/mute, so it can move
-while your speaker is muted. For diagnostics, polling stats every 2–3 seconds
-is enough; clear any UI timers on stop/unload.
-
-### Take turns speaking
-
-The example uses `full-duplex` and enables cloud interruption. Use a host with
-working echo cancellation or headphones to speak while the AI is replying.
-Without echo cancellation, set `microphoneMode: 'half-duplex'` in the example's
-`configuration.js`. The AI's thinking/speaking
-activity and actual received audio temporarily pause microphone transmission.
-It resumes after playback becomes quiet, preserving the user's manual mute.
-The microphone button shows **等我说完** during that pause. Wait for the AI to
-finish before speaking. Suspended playback also pauses transmission in this mode.
-
-This avoids feeding speaker audio or speech during the reply back to the AI on
-hosts without echo cancellation. It is a turn-taking policy, not echo cancellation.
-Keep the default `full-duplex` for interruption-capable conversations on hosts
-with working echo cancellation or headphones, and enable interruption in the
-cloud pipeline. ASR results already produced are still displayed accurately;
-the SDK does not remove text based on when a message arrives.
-
-## Display live conversation text
-
-Declare a `transcripts` Agent Worker in `app.json` as shown in the [example](../examples/agent/app.json), and use this Worker entry:
-
-```js
-export { default } from '@yodaos-pkg/agora-aiui-sdk/worker';
-```
-
-In the Page's `onLoad`, connect the Worker and create the session:
-
-```js
-import { createAgoraVoiceSession, createWorkerTranscripts } from '@yodaos-pkg/agora-aiui-sdk/voice';
-
-const transcripts = createWorkerTranscripts((options) =>
-  this.connectWorker('transcripts', options),
+this.transcripts = createWorkerTranscripts(
+  (options) => this.connectWorker('transcripts', options),
+  {
+    onActivity: (activity) => {
+      if (!this.unloaded) this.cloudActivity = { ...this.cloudActivity, ...activity };
+    },
+  },
 );
-const voice = createAgoraVoiceSession({ backend, transcripts, timeout: 45000 });
-voice.addEventListener('transcriptchange', () => {
-  for (const message of voice.getTranscriptSnapshot()) console.log(message.role, message.text);
+```
+
+The client implements the [backend HTTP contract](backend.md#http-contract).
+`allowPrivateHttp: true` lets the glasses reach a private IPv4 address over HTTP on the LAN.
+Use HTTPS outside local testing.
+
+### Create the session
+
+Selecting **Let’s talk** runs `connect()`. The page wraps `backend.createSession()` to save
+the reservation ID and camera mode.
+Walking routes and Live view need that ID later in the call.
+
+```js
+const backend = this.backend;
+let sessionId;
+let visionMode;
+const voice = createAgoraVoiceSession({
+  backend: {
+    ...backend,
+    async createSession(options) {
+      const reservation = await backend.createSession(options);
+      sessionId = reservation.id;
+      visionMode = reservation.visionMode;
+      return reservation;
+    },
+  },
+  timeout: 45000,
+  transcripts: this.transcripts,
+  audioProfile: configuration.audioProfile,
+  tools: configuration.directions
+    ? [
+        createRouteTool((destination, signal) =>
+          this.findRoute(voice, sessionId, destination, signal),
+        ),
+        createStopRouteTool(() => this.hideRoute()),
+      ]
+    : [],
 });
+this.voice = voice;
 ```
 
-The managed backend reservation must include `rtm` credentials. `start()` logs in
-and subscribes before starting the cloud AI. Text arrives through RTM events;
-reading `getTranscriptSnapshot()` is synchronous and makes no HTTP request.
-Replace the displayed list on each event. Partial text replaces the earlier
-version of the same turn; do not append every update as a new message.
-Keep the Worker available across consecutive calls and await `voice.stop()` before reusing an account. The SDK manages its RTM clients.
+### Start audio and the cloud agent
 
-Each `VoiceTranscript` has `id`, `role` (`user` or `assistant`), `text`, and
-`interrupted`. RTM messages also have `status`: `in-progress`, `final`, or
-`interrupted`. ASR partial results appear before the final recognized sentence;
-AI text updates as the service produces it. The service's ASR processing time
-still affects first-text latency. These events do not synchronize words to local
-audio playback or confirm which words were heard.
-
-`getTranscriptState()` returns `{ status, error }`. Status is `disabled`,
-`connecting`, `connected`, `disconnected`, `failed`, or `closed`. Text errors are
-separate from `getState().error` and do not end an established audio call.
-RTM setup defaults to a 15-second deadline; change it with
-`createWorkerTranscripts(connectPort, { timeout })`. RTM setup is also within the
-session's overall startup deadline.
-
-Snapshots retain at most 20 messages, 2,000 characters per message and 12,000
-characters in total. Long text is truncated. The example displays only the latest
-user utterance in one line, following the end of long sentences. Its orb responds
-to audio levels and cloud thinking; a confirmed interrupted AI turn briefly shows
-**已打断**. AI reply text remains available in the SDK snapshot but is not displayed.
-`stop()` removes listeners and logs out the owned RTM client;
-its cleanup report includes `transcripts` when live text was configured.
-
-The Worker entry packages RTM 2.3.0 with a scoped Ink loader; the voice entry does not load it for audio-only sessions. It does not load Agora's RTC SDK or change Ink's global APIs. On Ink Web, allow
-time for this large SDK to initialize, for example
-`createInkView({ canvas, scriptExecution: { timeoutMs: 10000 } })`.
-Keep the execution budget bounded.
-
-## Read history on demand
+Register the page's state and caption handlers before calling `start()` so they can receive
+updates during startup.
 
 ```js
-const transcripts = await voice.getTranscripts();
-for (const message of transcripts) {
-  console.log(message.role, message.text, message.interrupted);
-}
+voice.addEventListener('statechange', this.onState);
+voice.addEventListener('transcriptchange', this.onCaptions);
+voice.addEventListener('transcriptstatechange', this.onCaptions);
+await voice.start();
 ```
 
-`getTranscripts({ signal? })` returns a read-only conversation-history snapshot
-while a managed session is running. Each `VoiceTranscript` has `id`, `role`
-(`user` or `assistant`), `text`, and `interrupted`. User text is the recognized
-speech; assistant text is the recorded AI reply. It can appear before playback
-finishes and does not provide word-level timing or confirm which words were heard.
+The page gives `voice.start()` 45 seconds to complete these steps.
 
-This optional history method makes one backend request. The example does not use
-it for live text and never polls history. History has the same snapshot limits
-as live text, without a live `status` field.
+1. Reserve a session with the backend.
+2. Open the microphone.
+3. Connect audio over duplex WHIP.
+4. Try to subscribe to captions through Agora Signaling (RTM).
+5. Ask the backend to start the cloud agent.
 
-A backend must implement optional `getTranscripts`. Direct mode and older custom
-backends reject with `UNSUPPORTED`. Read failures use `TRANSCRIPTS` and do not end
-the audio call or change its error state. A caller's signal cancels only this read;
-ending the call also cancels outstanding reads. Retry only while the call is active.
+When the session is running, the page saves `sessionId`.
+It uses `photo` if the backend omitted `visionMode`.
 
-## Configure a direct connection
+## Session lifecycle
 
-An `AgoraConnection` contains:
+On each `statechange`, the page calls `voice.getState()` to decide which controls to show.
+The [presentation code](../examples/agent/pages/call/presentation.js) maps the state to the lens.
 
-```js
-const connection = {
-  baseURL: 'https://ap-webrtc-whip.ap.sd-rtn.com',
-  channel: 'your-channel',
-  uid: 'aiui-client-10001',
-  token: 'temporary-raw-whip-jwt',
-};
-```
+| What the wearer sees | What the page checks                                                                                       |
+| -------------------- | ---------------------------------------------------------------------------------------------------------- |
+| **Connecting**       | `lifecycle` is `starting`.                                                                                 |
+| **Reconnecting**     | The session is running but `media` is no longer `connected`.                                               |
+| **Paused**           | Media is connected but `audio` is not `running`. **Resume sound** calls `voice.resumeAudio()`.             |
+| **Speaking**         | The page reads `voice.getAudioLevels().remote`. A level above −46 dBFS keeps the label visible for 450 ms. |
+| **Thinking**         | `onActivity` has reported `thinking: true` and the page detects no speech from the guide.                  |
+| **Listening**        | Audio is running and the guide is neither speaking nor thinking.                                           |
+| **Unavailable**      | The page uses `state.error.code` to choose a [hint](../examples/agent/pages/call/copy.js).                 |
 
-| Field              | Requirement                                                                          |
-| ------------------ | ------------------------------------------------------------------------------------ |
-| `baseURL`          | HTTPS origin only, without `/pub`, credentials, query, or fragment.                  |
-| `channel`          | A nonempty string of at most 64 characters, accepted by your deployment.             |
-| `uid`              | For cloud AI, a string account of 1–255 UTF-8 bytes, without a NUL character.        |
-| `token`            | Raw WHIP JWT, or a function returning one (sync or async). Do not include `Bearer `. |
-| `rtcConfiguration` | Optional standard `RTCConfiguration`. Defaults include `bundlePolicy: 'max-bundle'`. |
+## Captions and photos
 
-Legacy numeric integrations can use `uid` from `1` through `4294967294` and an
-optional `stringUid` alias (default `aiui-${uid}`). In string mode, if `stringUid`
-is supplied it must equal `uid`. Use strings consistently for cloud AI; see
-[identity and tokens](backend.md#identity-and-tokens).
+The [Agent Worker](../examples/agent/workers/transcripts.js) runs the
+[Signaling client](../src/worker.js). It passes caption updates to the page and sends photos
+to the cloud agent over the same connection.
 
-`agoraEndpoint(connection)` returns the encoded duplex WHIP URL. In string mode
-it uses `?stringuid=...&duplex=true`, without numeric `Uid`. Legacy numeric mode
-also sends the case-sensitive `Uid` parameter.
+### Follow captions
 
-## Connect an HTTP backend
+The page handles two events in `onCaptions`.
 
-```js
-const backend = createHttpVoiceBackend({
-  baseURL: 'https://your-backend.example.com',
-  authorization: 'Bearer your-application-access-token',
-  timeout: 15000,
-});
-```
+| Event                   | What the page reads                                                                |
+| ----------------------- | ---------------------------------------------------------------------------------- |
+| `transcriptchange`      | `voice.getTranscriptSnapshot()` gives the latest text for both speakers.           |
+| `transcriptstatechange` | `voice.getTranscriptState().status` tells the page whether Signaling is connected. |
 
-| Option          | Meaning                                                                                                     |
-| --------------- | ----------------------------------------------------------------------------------------------------------- |
-| `baseURL`       | Your backend URL, optionally including a proxy prefix. Use HTTPS; loopback HTTP is allowed for development. |
-| `authorization` | A complete business Authorization header, or a sync/async function returning one for each request.          |
-| `timeout`       | Per-request deadline in milliseconds. Default: `15000`.                                                     |
-| `fetch`         | Optional custom Fetch function. Default: global `fetch`.                                                    |
+A partial update can revise an earlier message. The [caption reader](../examples/agent/pages/call/captions.js)
+matches updates to turns and reveals the text at reading speed. The updates carry no playback timestamps.
 
-This returns a `VoiceBackend`. The adapter uses the [HTTP contract](backend.md#http-contract),
-rejects redirects, and limits JSON responses to 64 KiB. It refreshes WHIP tokens
-on demand near their reported expiry; it does not reconnect existing media.
+Until Signaling is connected and the snapshot contains text, the page checks the session history
+every three seconds with `await voice.getTranscripts({ signal })`. It resumes those checks if
+Signaling disconnects. The wearer can keep talking.
 
-## Handle errors
+### Send a photo
 
-`AgoraVoiceError` extends `Error` and has a `code`. Startup failures reject
-`start()`; failures during a call appear through `statechange` and `getState().error`.
-Invalid construction/configuration arguments may also throw ordinary JavaScript errors.
+With `seoul-guide`, **Take photo** sends one JPEG to the cloud agent.
+Captions from history can appear even when photos are unavailable.
 
-| Code            | What to check                                                  |
-| --------------- | -------------------------------------------------------------- |
-| `UNSUPPORTED`   | Ink host capabilities.                                         |
-| `CONFIGURATION` | Connection fields and temporary credentials.                   |
-| `BACKEND`       | Backend connectivity, authentication, and responses.           |
-| `MICROPHONE`    | Permission and microphone availability.                        |
-| `AUDIO`         | Playback activation and foreground state.                      |
-| `MEDIA`         | WHIP/RTC connection and network access.                        |
-| `AGENT`         | Cloud AI startup through your backend.                         |
-| `TIMEOUT`       | Startup deadline and network/service availability.             |
-| `ABORTED`       | Startup was cancelled.                                         |
-| `TRANSCRIPTS`   | Conversation text could not be read; the audio call continues. |
-| `LEASE`         | Backend session renewal failed.                                |
+1. Check that `voice.getTranscriptState().status` is `connected`.
+2. Capture the photo with `const photo = await captureInkPhoto(wx, signal)`.
+3. Run `const image = await encodeForSignaling(photo)`. The [encoder](../examples/agent/pages/call/photo.js)
+   produces at most 31 KiB of base64 JPEG text without a data URL prefix.
+4. Call `await voice.sendImage(image)`. It resolves to `{ received: true }` when the agent
+   acknowledges the photo. A failed send raises `IMAGE`.
+5. Ask the question when **Photo received. Ask your question.** appears.
 
-For a diagnosis workflow, see [troubleshooting](troubleshooting.md).
+## Walking routes
 
-## Local tool status
+Enable [walking directions](backend.md#walking-directions) to register two
+[local tools](../examples/agent/pages/call/tools.js). The SDK sends their definitions to the
+backend when it reserves the session. Their `execute` functions run on the glasses.
 
-Listen for `toolstatechange` and call `getToolState()`. Values are `disabled`,
-`connecting`, `connected`, `disconnected`, and `closed`. `connected` describes the
-delivery channel, not whether the LLM has called a tool. `stop()` includes a `tools`
-cleanup result when tools were configured. A missing backend acknowledgement at
-startup rejects with `TOOLS`. See [Local tools](local-tools.md) for execution rules.
+- `showRoute` takes a destination name. The page calls
+  `backend.findRoute({ sessionId, origin, destination, signal })` during the call.
+  The origin is the `{ latitude, longitude }` pair from `configuration.directionsStart`.
+- `stopRoute` calls `hideRoute()` to stop the simulated walk and remove the map.
+
+`findRoute()` returns a `VoiceRoute` with these fields.
+
+| Field                               | What the app gets                                                                                                       |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `destination.name`                  | The place name returned by the search.                                                                                  |
+| `distanceMeters`, `durationSeconds` | Total distance and estimated walking time.                                                                              |
+| `points`                            | Ordered `[latitude, longitude]` pairs along the route.                                                                  |
+| `steps`                             | Each step has `instruction`, `distanceMeters`, `turn` and `at`. The `at` index marks where the step starts in `points`. |
+| `map`                               | `{ tileURL }` or `null` when the tile URL is unavailable. The turn instructions still work.                             |
+
+The page uses the [navigation code](../examples/agent/pages/call/navigation.js) to draw the route
+and advance the simulated walk. It returns a summary to the guide with the destination, distance,
+walking time and up to two turns.
+
+## Live view
+
+The page shows **Live view** for a [Gemini Live](gemini-live.md) reservation with
+`visionMode: 'live'`. Live view was **not tested on the glasses**.
+
+The page calls `backend.updateView({ sessionId, epoch, sequence, image, signal })` for each frame.
+It increments `epoch` each time sharing starts. The first frame of each epoch has `sequence: 1`.
+
+The [camera loop](../examples/agent/pages/call/live-view.js) waits two seconds after each
+successful upload before capturing the next frame. It increments `sequence` for each upload.
+
+**Camera off** stops capture. The page calls `backend.updateView()` with the same session ID and
+epoch, `sequence: 0` and no image. This tells the backend to discard the frame.
+
+## Stop the call
+
+Select **End** to finish the call and keep the captions available for review.
+The page stops the camera and the simulated walk. It cancels history requests and call timers.
+
+`voice.stop()` stops microphone capture immediately. The SDK asks the backend to stop the
+session while it closes audio, the Signaling connection and any local tools.
+Repeated calls share the same cleanup promise.
+
+## Other SDK features
+
+The glasses page does not directly use `microphoneMode`, `setMicrophoneMuted()`,
+`setSpeakerMuted()`, `setVolume()`, `getStats()`, direct WHIP `connection`, `agoraEndpoint()`
+or `createAgoraRtmTranscripts()`. See [src/index.d.ts](../src/index.d.ts) for the full SDK API.

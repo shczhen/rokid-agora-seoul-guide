@@ -17,6 +17,7 @@
     "src",
     "README.md",
     "README.zh-CN.md",
+    "README.ko.md",
     "LICENSE"
   ],
   "workspaces": [
@@ -30,20 +31,19 @@
     "format:check": "prettier --check .",
     "example:prepare": "node scripts/prepare-agent.js",
     "example:server": "node --env-file=examples/server/.env examples/server/main.js",
-    "example:server:cn": "node --env-file=examples/server/.env.shengwang examples/server/main.js",
     "check": "npm run test && npm run typecheck && npm run format:check",
     "prepack": "node scripts/build-rtm.js",
     "example:pack": "node scripts/pack-agent.js"
   },
   "devDependencies": {
     "@types/debug": "4.1.13",
-    "@types/node": "22.20.5",
+    "@types/node": "22.20.8",
     "@yodaos-pkg/aix-cli": "0.13.0",
     "agora-rtm": "2.3.0",
-    "prettier": "3.9.10",
+    "prettier": "3.10.2",
     "typescript": "7.0.2"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12"
   }
 }

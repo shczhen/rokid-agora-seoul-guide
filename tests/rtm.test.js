@@ -390,3 +390,68 @@ test('RTM loader isolates Ink compatibility and leaves global wx and browser API
   assert.equal(requests[0].referrer, '');
   assert.equal('setRequestHeader' in new env.XMLHttpRequest(), false);
 });
+
+test('sendImage publishes one image to the agent and resolves on its receipt', async () => {
+  const published = [];
+  const { RTM, clients } = fakeRtm();
+  RTM.prototype.publish = async function (target, message, options) {
+    published.push([target, JSON.parse(message), options]);
+  };
+  const handle = createAgoraRtmTranscripts({ RTM }).connect({
+    connection: { ...connection, userId: 'client' },
+    signal: new AbortController().signal,
+    onUpdate: () => assert.fail('A receipt is not a caption.'),
+    onState: () => {},
+  });
+  await handle.ready;
+  assert.equal(await handle.sendImage('x'.repeat(31 * 1024 + 1)), 'invalid');
+  // A retake replaces the pending photo; the older one is not left waiting.
+  const replaced = handle.sendImage('old');
+  const first = handle.sendImage('abc');
+  assert.equal(await replaced, 'unavailable');
+  await tick();
+  const [[target, body, options]] = published;
+  assert.equal(target, 'agent');
+  assert.deepEqual(options, { channelType: 'USER', customType: 'image.upload' });
+  assert.deepEqual({ ...body, uuid: '' }, { uuid: '', image_url: '', image_base64: 'abc' });
+  const receipt = (object, uuid) =>
+    clients[0].emit(
+      'message',
+      packet(
+        { module: 'context', object, message: JSON.stringify({ uuid }) },
+        { channelType: 'USER' },
+      ),
+    );
+  receipt('message.info', 'another-upload');
+  receipt('message.info', body.uuid);
+  assert.equal(await first, 'received');
+  const second = handle.sendImage('def');
+  await tick();
+  receipt('message.error', published[1][1].uuid);
+  assert.equal(await second, 'rejected');
+  const pending = handle.sendImage('ghi');
+  await handle.close();
+  assert.equal(await pending, 'unavailable');
+  assert.equal(await handle.sendImage('jkl'), 'unavailable');
+});
+
+test('an image requested before RTM is ready is not published after the call closes', async () => {
+  const login = deferred();
+  const published = [];
+  const { RTM } = fakeRtm([], { login: () => login.promise });
+  RTM.prototype.publish = async (...args) => published.push(args);
+  const handle = createAgoraRtmTranscripts({ RTM }).connect({
+    connection: { ...connection, userId: 'client' },
+    signal: new AbortController().signal,
+    onUpdate: () => {},
+    onState: () => {},
+  });
+  handle.ready.catch(() => {});
+  const pending = handle.sendImage('abc');
+  const closing = handle.close();
+  assert.equal(await pending, 'unavailable');
+  login.resolve();
+  await closing;
+  await tick();
+  assert.deepEqual(published, []);
+});

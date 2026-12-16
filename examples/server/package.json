@@ -3,9 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "agora-agents": "2.12.0",
-    "agora-rtm": "2.3.0",
-    "agora-token": "2.0.7",
-    "puppeteer-core": "25.18.1"
+    "agora-agents": "2.16.1",
+    "agora-token": "2.0.7"
   }
 }

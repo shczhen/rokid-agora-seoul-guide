@@ -38,26 +38,13 @@ export function errorInfo(error) {
   };
 }
 
-export function redactDiagnostics(value, secrets = []) {
-  const text = JSON.stringify(value, (key, item) => {
-    if (/authorization|certificate|secret|token|password|api.?key/i.test(key)) return '[REDACTED]';
-    if (typeof item !== 'string') return item;
-    for (const secret of secrets) {
-      if (typeof secret === 'string' && secret.length > 0)
-        item = item.split(secret).join('[REDACTED]');
-    }
-    return item.replace(/\b(Bearer\s+|agora\s+token=)[^\s"'<>]+/gi, '$1[REDACTED]');
-  });
-  return text === undefined ? null : JSON.parse(text);
-}
-
 export function createDiagnosticLogger(write = (line) => console.log(line)) {
   return (event, fields = {}) => {
     try {
       const line = JSON.stringify(
         { time: new Date().toISOString(), event, ...fields },
         (key, value) =>
-          /authorization|certificate|secret|token|password|api.?key/i.test(key)
+          /authorization|certificate|secret|token|password|api.?key|image/i.test(key)
             ? '[REDACTED]'
             : value,
       );

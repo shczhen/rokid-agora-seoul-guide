@@ -4,8 +4,6 @@ import { agoraEndpoint, isAgoraUid } from '../../src/agora.js';
 import { createWhipToken } from './token.js';
 import { toolDefinitions } from '../../src/tool-schema.js';
 import { createToolRelay, publicToolsURL } from './tools.js';
-import { createLiveCaptions } from './live-captions.js';
-import { validatePhoto } from './photo-format.js';
 import { createLiveView, liveViewTool } from './live-view.js';
 import { ServiceError } from './errors.js';
 import { errorInfo } from './logging.js';
@@ -27,10 +25,10 @@ export function createSessionService({
   certificate,
   baseURL,
   createAgent,
-  captionBrowser,
   toolsPublicURL,
   profile,
   inspectFrame,
+  directions,
   leaseMs = 90_000,
   maxDurationMs = 30 * 60_000,
   maxSessions = 20,
@@ -109,9 +107,6 @@ export function createSessionService({
     record.tools?.close();
     if (record.stopped) return Promise.resolve();
     if (record.stopPromise) return record.stopPromise;
-    const captionsClosed = record.captions?.close().catch(() => {
-      log('captions.close_failed', { sessionId: record.id });
-    });
     record.stopPromise = Promise.resolve()
       .then(async () => {
         // A delayed start must finish before stopping its returned cloud resource.
@@ -131,18 +126,15 @@ export function createSessionService({
         log('session.stop_failed', { sessionId: record.id, ...errorInfo(error) });
         throw error;
       })
-      .finally(async () => {
-        await captionsClosed;
+      .finally(() => {
         record.stopPromise = null;
       });
     return record.stopPromise;
   }
 
   return {
-    createSession(owner, { tools = [], captionMode } = {}) {
+    createSession(owner, { tools = [] } = {}) {
       if (closing) throw new ServiceError(503, 'SERVER_STOPPING');
-      if (captionMode !== undefined && captionMode !== 'relay')
-        throw new ServiceError(400, 'INVALID_SESSION_OPTIONS');
       let definitions;
       try {
         definitions = toolDefinitions(
@@ -189,15 +181,6 @@ export function createSessionService({
       };
       const whip = { baseURL, channel: record.channel, uid, ...token(record) };
       records.set(id, record);
-      if (captionMode === 'relay' && captionBrowser) {
-        record.captions = createLiveCaptions(
-          captionBrowser,
-          { ...rtm, token: () => rtmToken(lookup(id, owner)).token },
-          (status) => log('captions.state', { sessionId: id, status }),
-          (trial, source, sent) =>
-            log('photo.luminance', { sessionId: id, ...trial, source, sent }),
-        );
-      }
       log('session.created', {
         sessionId: id,
         channel: record.channel,
@@ -209,7 +192,6 @@ export function createSessionService({
         id,
         ...(tools.length ? { tools: true } : {}),
         ...(profile === 'gemini-live' ? { visionMode: record.view ? 'live' : 'voice-only' } : {}),
-        ...(captionMode ? { captionMode: record.captions ? 'relay' : 'unavailable' } : {}),
         whip,
         rtm,
         lease: lease(record),
@@ -221,8 +203,6 @@ export function createSessionService({
       if (!record.startPromise) {
         // Assign before invoking external code to make concurrent starts idempotent.
         record.startPromise = Promise.resolve().then(async () => {
-          // Give the subscriber a chance to receive the opening words without blocking voice.
-          if (record.captions) await record.captions.waitForGreeting();
           if (record.closing || record.expiresAt <= now())
             throw new ServiceError(410, 'SESSION_ENDED');
           log('session.starting', { sessionId: id, channel: record.channel });
@@ -303,28 +283,21 @@ export function createSessionService({
       }
     },
 
-    async sendPhoto(id, owner, image, photoTrial) {
+    /** Walking directions for the glasses map. The session must be running. */
+    async findRoute(id, owner, body) {
       const record = lookup(id, owner);
-      if (
-        photoTrial !== undefined &&
-        !['1.0.9/before-call', '1.0.9/during-call', '1.0.10/ink-camera'].includes(photoTrial)
-      )
-        throw new ServiceError(400, 'INVALID_PHOTO_TRIAL');
-      if (profile === 'gemini-live' || !record.captions)
-        throw new ServiceError(404, 'PHOTOS_UNAVAILABLE');
+      if (!directions) throw new ServiceError(404, 'DIRECTIONS_UNAVAILABLE');
       if (!record.started) throw new ServiceError(409, 'AGENT_NOT_STARTED');
-      if (record.photoPending) throw new ServiceError(409, 'PHOTO_BUSY');
-      const { mimeType: type, bytes } = validatePhoto(image);
-      const trial = photoTrial === undefined ? null : { photoTrial, photoId: randomUUID() };
-      record.photoPending = true;
-      try {
-        await record.captions.sendPhoto(image, type, trial);
-        lookup(id, owner);
-        log('photo.received', { sessionId: id, bytes, ...trial });
-        return { received: true };
-      } finally {
-        record.photoPending = false;
-      }
+      if (!body || typeof body !== 'object' || Array.isArray(body))
+        throw new ServiceError(400, 'INVALID_ROUTE_REQUEST');
+      const route = await directions.route({ origin: body.origin, destination: body.destination });
+      lookup(id, owner);
+      log('route.found', {
+        sessionId: id,
+        distanceMeters: route.distanceMeters,
+        points: route.points.length,
+      });
+      return route;
     },
 
     updateView(id, owner, body) {
@@ -332,18 +305,6 @@ export function createSessionService({
       if (!record.view) throw new ServiceError(404, 'LIVE_VIEW_UNAVAILABLE');
       if (!record.started) throw new ServiceError(409, 'AGENT_NOT_STARTED');
       return record.view.update(body);
-    },
-
-    async getLiveCaptions(id, owner, after, signal) {
-      const record = lookup(id, owner);
-      if (!record.captions) throw new ServiceError(404, 'CAPTIONS_UNAVAILABLE');
-      if (!Number.isSafeInteger(after) || after < 0)
-        throw new ServiceError(400, 'INVALID_CAPTION_REVISION');
-      // Return silent polls before the glasses' roughly five-second request timeout.
-      const timeout = Math.min(3000, record.expiresAt - now(), record.deadline - now());
-      const result = await record.captions.read(after, signal, timeout);
-      lookup(id, owner);
-      return result;
     },
 
     renewSession(id, owner) {

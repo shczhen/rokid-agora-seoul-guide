@@ -24,6 +24,7 @@ const source = {
     let closing;
     return {
       ready: handle.ready,
+      sendImage: (image) => handle.sendImage(image),
       close() {
         return (closing ??= Promise.resolve()
           .then(() => handle.close())

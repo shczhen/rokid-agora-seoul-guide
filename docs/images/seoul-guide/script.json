@@ -1,0 +1,17 @@
+[
+  { "file": "04-snack-question", "role": "user", "text": "What can I get for 5,000 won?" },
+  { "file": "05-snack-answer", "role": "assistant", "text": "Tteokbokki is 4,000 won." },
+  { "file": "06-subway-question", "role": "user", "text": "Left or right for Gangnam?" },
+  {
+    "file": "07-subway-answer",
+    "role": "assistant",
+    "text": "Left. Take the side marked Hapjeong."
+  },
+  {
+    "file": "08-walk",
+    "role": "user",
+    "text": "How do I get to Deoksugung Palace?",
+    "route": "Deoksugung Palace",
+    "after": 6
+  }
+]

@@ -5,12 +5,43 @@ import { once } from 'node:events';
 import { createAgoraVoiceSession, createHttpVoiceBackend } from '../src/voice.js';
 import { localTools, connectLocalTools } from '../src/local-tools.js';
 import { toolDefinitions } from '../src/tool-schema.js';
-import { createCallTools } from '../examples/agent/pages/call/tools.js';
 import { createSessionService } from '../examples/server/sessions.js';
 import { createVoiceHandler, bearerAuthorizer } from '../examples/server/http.js';
 import { createToolRelay } from '../examples/server/tools.js';
 import { createAgoraAgentFactory } from '../examples/server/agora.js';
 import { deferred, fakeRuntime, tick } from './helpers.js';
+
+// Two small tools stand in for an app's own actions: one with an argument, one that ends the call.
+function createCallTools(setOrbColor) {
+  return [
+    {
+      name: 'setOrbColor',
+      description: 'Change the color of the orb on this screen when the user asks.',
+      parameters: {
+        type: 'object',
+        properties: {
+          color: { type: 'string', enum: ['default', 'blue', 'green', 'purple', 'orange'] },
+        },
+        required: ['color'],
+        additionalProperties: false,
+      },
+      execute({ color }, { signal }) {
+        signal.throwIfAborted();
+        setOrbColor(color);
+        return { color };
+      },
+    },
+    {
+      name: 'endConversation',
+      description: 'End this voice conversation when the user explicitly asks to hang up.',
+      parameters: { type: 'object', properties: {}, required: [], additionalProperties: false },
+      execute(_, { endConversation }) {
+        endConversation();
+        return { ending: true };
+      },
+    },
+  ];
+}
 
 const credentials = { appId: '1'.repeat(32), certificate: '2'.repeat(32) };
 const auth = 'test-business-authorization-only';
@@ -419,8 +450,6 @@ test('both official cloud API regions receive client tool descriptors and merged
     const factory = createAgoraAgentFactory({
       ...credentials,
       area,
-      pipelineId: 'pipeline',
-      enableRtm: true,
     });
     const agent = factory({
       sessionId: area,
@@ -438,7 +467,7 @@ test('both official cloud API regions receive client tool descriptors and merged
   for (const { body } of requests) {
     assert.deepEqual(body.properties.advanced_features, { enable_rtm: true, enable_tools: true });
     assert.deepEqual(body.properties.llm.tools, relay.cloudTools);
-    assert.equal(body.pipeline_id, 'pipeline');
+    assert.equal(body.preset, 'deepgram_nova_3,openai_gpt_4o_mini,minimax_speech_2_6_turbo');
   }
   relay.close();
 });
