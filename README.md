@@ -2,6 +2,8 @@
 
 # Rokid × Agora Seoul Guide
 
+![Seoul Guide cover with Namsan Tower](docs/images/cover/cover.jpg)
+
 Build a voice travel guide for Seoul that runs on Rokid Glasses. The wearer talks to the guide in English and can interrupt it at any time. Live captions appear on the lens. The wearer can share a photo of a sign or a menu and ask about it.
 
 | Ready                                                                          | Photo received                                                                                              | The guide answers                                                                                |

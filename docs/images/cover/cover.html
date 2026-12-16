@@ -1,0 +1,104 @@
+<!doctype html>
+<meta charset="utf-8" />
+<!-- Source of cover.jpg. Open in Chrome at 1600 × 900 and take a screenshot. -->
+<style>
+  html,
+  body {
+    margin: 0;
+    background: #0d1238;
+  }
+  #stage {
+    position: relative;
+    width: 1600px;
+    height: 900px;
+    overflow: hidden;
+  }
+  canvas {
+    position: absolute;
+    inset: 0;
+  }
+  #shade {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(
+      120% 120% at 38% 45%,
+      rgba(0, 0, 0, 0) 55%,
+      rgba(4, 6, 24, 0.55) 100%
+    );
+  }
+  #text {
+    position: absolute;
+    left: 930px;
+    top: 268px;
+    width: 620px;
+    color: #f1dca6;
+  }
+  .kicker {
+    font:
+      500 23px/1 'Avenir Next',
+      'Helvetica Neue',
+      sans-serif;
+    letter-spacing: 6px;
+    opacity: 0.78;
+  }
+  h1 {
+    margin: 26px 0 0;
+    font:
+      400 124px/1 'Didot',
+      'Bodoni 72',
+      'Baskerville',
+      serif;
+    letter-spacing: -1px;
+  }
+  .rule {
+    width: 84px;
+    height: 2px;
+    background: #f1dca6;
+    opacity: 0.7;
+    margin: 40px 0 34px;
+  }
+  p {
+    margin: 0;
+    font:
+      400 33px/1.4 'Avenir Next',
+      'Helvetica Neue',
+      sans-serif;
+    opacity: 0.9;
+  }
+</style>
+<div id="stage">
+  <canvas id="c" width="1600" height="900"></canvas>
+  <div id="shade"></div>
+  <div id="text">
+    <div class="kicker">ROKID GLASSES × AGORA</div>
+    <h1>Seoul Guide</h1>
+    <div class="rule"></div>
+    <p>Talk to an AI guide.<br />Ask about what you see.</p>
+  </div>
+</div>
+<script>
+  const img = new Image();
+  img.onload = () => {
+    const ctx = document.getElementById('c').getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    const k = 900 / 512;
+    // Extend the plain background: mirror a clean patch from the icon's top right corner.
+    const sx = 400,
+      sy = 0,
+      sw = 112,
+      sh = 300,
+      dw = sw * k,
+      dh = sh * k;
+    for (let col = 0, x = 900; x < 1600; col++, x += dw)
+      for (let row = 0, y = 0; y < 900; row++, y += dh) {
+        ctx.save();
+        ctx.translate(x + (col % 2 ? 0 : dw), y + (row % 2 ? dh : 0));
+        ctx.scale(col % 2 ? 1 : -1, row % 2 ? -1 : 1);
+        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, dw + 1, dh + 1);
+        ctx.restore();
+      }
+    ctx.drawImage(img, 0, 0, 512, 512, 0, 0, 900, 900);
+    document.title = 'ready';
+  };
+  img.src = 'icon.png';
+</script>

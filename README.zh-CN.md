@@ -2,6 +2,8 @@
 
 # Rokid × Agora Seoul Guide
 
+![Seoul Guide 封面：南山塔](docs/images/cover/cover.jpg)
+
 在 Rokid Glasses 上构建一个首尔语音向导。佩戴者用英语和向导对话，并且可以随时打断它。镜片上显示实时字幕。佩戴者可以拍下路牌或菜单，然后针对照片提问。
 
 | 准备就绪                                                            | 收到照片                                                                                             | 向导回答                                                                           |
