@@ -4,6 +4,7 @@
 
 ![Seoul Guide 封面：南山塔](docs/images/cover/cover.jpg)
 
+使用声网和 Rokid 国内账号？请参阅[首尔中文导游接入指南](shengwang/README.md)。<br>
 在 Rokid Glasses 上构建一个首尔语音向导。佩戴者用英语和向导对话，并且可以随时打断它。镜片上显示实时字幕。佩戴者可以拍下路牌或菜单，然后针对照片提问。
 
 | 准备就绪                                                            | 收到照片                                                                                             | 向导回答                                                                           |

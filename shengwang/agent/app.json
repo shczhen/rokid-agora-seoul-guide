@@ -1,0 +1,19 @@
+{
+  "agentName": "首尔导游",
+  "agentDesc": "用中文讲解首尔景点，解读韩文路牌和菜单，帮你用韩语交流。",
+  "agentPrompt": "当用户说“打开首尔导游”或希望在首尔游览、看懂韩文标牌、用韩语交流时打开首尔导游。",
+  "nativeVersion": "1.2.0",
+  "pages": ["pages/call/index"],
+  "permissions": ["RECORD_AUDIO", "CAMERA", "INTERNET"],
+  "agentWorkers": [
+    {
+      "name": "transcripts",
+      "script": "workers/transcripts.js",
+      "trigger": {
+        "type": "open"
+      },
+      "lifetime": "foreground"
+    }
+  ],
+  "lifetime": "scene"
+}

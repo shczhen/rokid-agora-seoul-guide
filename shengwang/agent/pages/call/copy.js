@@ -1,0 +1,31 @@
+// Everything the lens says, in one place.
+export const copy = {
+  name: '首尔导游',
+  phases: {
+    idle: { title: '准备就绪', hint: '想了解首尔的什么地方？' },
+    connecting: { title: '连接中', hint: '请稍候…' },
+    listening: { title: '正在听', hint: '请讲' },
+    thinking: { title: '思考中', hint: '让我想想' },
+    speaking: { title: '讲解中', hint: '随时可以打断我' },
+    paused: { title: '已暂停', hint: '选择恢复声音以继续' },
+    recovering: { title: '重新连接中', hint: '正在恢复音频…' },
+    stopping: { title: '正在结束', hint: '下次见' },
+    stopped: { title: '已结束', hint: '需要时随时叫我' },
+    failed: { title: '暂不可用', hint: '请检查网络后重试' },
+  },
+  errors: {
+    MICROPHONE: '请允许使用麦克风后重试',
+    AUDIO: '请返回当前窗口并检查声音',
+    UNSUPPORTED: '当前设备暂不支持语音',
+    BACKEND: '无法连接服务，请稍后重试',
+    AGENT: '导游暂不可用，请重试',
+    LEASE: '通话已结束，请重新开始',
+  },
+  start: '开始聊天',
+  restart: '再聊一次',
+  retry: '重试',
+  end: '结束',
+  cancel: '取消',
+  resume: '恢复声音',
+  captionsFailed: '实时字幕不可用，仍可通话',
+};
