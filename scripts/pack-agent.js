@@ -12,6 +12,7 @@ const { values, positionals } = parseArgs({
   options: { overlay: { type: 'string' } },
   allowPositionals: true,
 });
+if (values.overlay === '') throw new Error('--overlay needs a directory.');
 const overlay = values.overlay && path.resolve(values.overlay);
 const project = overlay || app;
 // Rokid AIUI Studio keeps the first package it saw under a file name. A later upload with the

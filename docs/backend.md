@@ -50,7 +50,7 @@ Check the area and audio endpoint against your Agora project.
 | Name                        | Default                                | What it does                                                                              |
 | --------------------------- | -------------------------------------- | ----------------------------------------------------------------------------------------- |
 | `AGORA_AREA`                | `AP`                                   | Choose `AP`, `CN`, `US` or `EU`. The `shengwang` profile defaults to and requires `CN`.   |
-| `AGORA_WHIP_BASE_URL`       | `https://ap-webrtc-whip.ap.sd-rtn.com` | Sets the audio origin. In `CN`, an explicit URL is required except for `shengwang`.       |
+| `AGORA_WHIP_BASE_URL`       | `https://ap-webrtc-whip.ap.sd-rtn.com` | Sets the audio origin. In `CN`, an explicit URL is required.                              |
 | `AGORA_AGENTS_API_BASE_URL` | Selected by area                       | The Global template uses `https://api.agora.io`. Shengwang uses `https://api.sd-rtn.com`. |
 
 ### Agent profile
