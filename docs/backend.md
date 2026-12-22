@@ -59,15 +59,15 @@ Keep `seoul-guide` for the [profile tested on the glasses](validation.md).
 It uses Deepgram Nova-3 for English speech recognition, GPT-4o mini for text and images,
 and MiniMax Speech 2.6 Turbo for speech output.
 
-| Name                  | Default                  | What it does                                                                                                |
-| --------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| `AGORA_AGENT_PROFILE` | `seoul-guide`            | Selects `seoul-guide`, `gemini-live` or [`shengwang`](../shengwang/README.md) (Mandarin with Fengming ASR). |
-| `GEMINI_API_KEY`      | Unset                    | Authenticates Google requests. Required only for `gemini-live`.                                             |
-| `GEMINI_LIVE_MODEL`   | `models/gemini-3.8-live` | Selects the Gemini Live voice model.                                                                        |
-| `GEMINI_VISION_MODEL` | `gemini-3.5-flash-lite`  | Selects the image model for Live view.                                                                      |
-| `MINIMAX_LLM_API_KEY` | Unset                    | Required for `shengwang`. Authenticates MiniMax M3 requests.                                                |
-| `MINIMAX_TTS_API_KEY` | Unset                    | Required for `shengwang`. Authenticates MiniMax Speech 2.8 Turbo requests.                                  |
-| `MINIMAX_GROUP_ID`    | Unset                    | Set only if your MiniMax TTS account requires a group ID.                                                   |
+| Name                  | Default                  | What it does                                                                                                                            |
+| --------------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `AGORA_AGENT_PROFILE` | `seoul-guide`            | Selects `seoul-guide`, `gemini-live` or [`shengwang`](../README.zh-CN.md#国内版使用声网和-rokid-国内账号) (Mandarin with Fengming ASR). |
+| `GEMINI_API_KEY`      | Unset                    | Authenticates Google requests. Required only for `gemini-live`.                                                                         |
+| `GEMINI_LIVE_MODEL`   | `models/gemini-3.8-live` | Selects the Gemini Live voice model.                                                                                                    |
+| `GEMINI_VISION_MODEL` | `gemini-3.5-flash-lite`  | Selects the image model for Live view.                                                                                                  |
+| `MINIMAX_LLM_API_KEY` | Unset                    | Required for `shengwang`. Authenticates MiniMax M3 requests.                                                                            |
+| `MINIMAX_TTS_API_KEY` | Unset                    | Required for `shengwang`. Authenticates MiniMax Speech 2.8 Turbo requests.                                                              |
+| `MINIMAX_GROUP_ID`    | Unset                    | Set only if your MiniMax TTS account requires a group ID.                                                                               |
 
 See the [Gemini Live guide](gemini-live.md) for setup. This profile has not been tested on the glasses.
 
