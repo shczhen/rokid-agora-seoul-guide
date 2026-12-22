@@ -178,7 +178,7 @@ flowchart LR
 
 ## 国内版：使用声网和 Rokid 国内账号
 
-用声网中国区项目和 Rokid 国内账号，在眼镜上用普通话提问、看实时字幕、拍照读韩文菜单，也可以请导游替你说一句韩语。国内版和上面的国际版是同一个应用和同一个后端，区别如下。
+用声网中国区项目和 Rokid 国内账号，在眼镜上用普通话提问、看实时字幕、拍照读韩文菜单，也可以请导游替你说一句韩语。国内版和上面的国际版共用眼镜应用和后端的代码，各自保存配置和应用 ID。区别如下。
 
 |                          | 国际版                                   | 国内版                                   |
 | ------------------------ | ---------------------------------------- | ---------------------------------------- |
@@ -193,7 +193,7 @@ flowchart LR
 | 眼镜应用配置文件         | `examples/agent/configuration.local.js`  | `shengwang/agent/configuration.local.js` |
 | 打包命令                 | `npm run example:pack`                   | `npm run example:pack:cn`                |
 
-通话、实时字幕和拍照提问已在 Rokid Glasses 上用声网项目和 Rokid 国内账号验证。步行导航没有在国内版的眼镜上验证。
+通话、实时字幕和拍照提问于 2026 年 12 月 22 日在 Rokid Glasses 上用声网项目和 Rokid 国内账号验证，记录见 [PR #1](https://github.com/shczhen/rokid-agora-seoul-guide/pull/1)。步行导航没有在国内版的眼镜上验证。
 
 ### 准备账号与配置
 
@@ -211,9 +211,9 @@ agora project use <项目名称>
 agora project doctor
 ```
 
-编辑 `shengwang/server/.env`。
+把 `<项目名称>` 换成 `agora project list` 列出的项目名称。然后编辑 `shengwang/server/.env`。
 
-- 将所选声网项目的 App ID 和证书分别填入 `AGORA_APP_ID` 和 `AGORA_APP_CERTIFICATE`。保留模板中的 `AGORA_AGENT_PROFILE=shengwang`、CN 区域、API 域名和 WHIP 地址。
+- 将所选声网项目的 App ID 和证书分别填入 `AGORA_APP_ID` 和 `AGORA_APP_CERTIFICATE`。保留模板中的 `AGORA_AGENT_PROFILE=shengwang`、CN 区域和 API 域名。核对 `AGORA_WHIP_BASE_URL` 和项目开通的双向 WHIP 地址是否一致。
 - 填写 `MINIMAX_LLM_API_KEY` 和 `MINIMAX_TTS_API_KEY`。如果同一个密钥有两项权限，可以复用。只在账号需要时填写 `MINIMAX_GROUP_ID`。
 - 运行 `openssl rand -hex 24`，将结果设为 `BACKEND_API_TOKEN`。
 
@@ -239,13 +239,13 @@ npm run example:pack:cn
 
 > 保留 `shengwang/agent/.aix/agent-id`。有了它，之后每次打包更新的都是同一个应用。
 
-上传和同步的细节和国际版相同，遇到问题时参考[第 2 步](#2-打包并同步眼镜应用)里的提示。
+每次上传都要用新的文件名，原因见[第 2 步](#2-打包并同步眼镜应用)里的提示。国内版用 Rokid AI 同步，不用 Hi Rokid。
 
 ### 试用
 
-1. 打开首尔导游，选择「开始聊天」，允许麦克风权限。听到中文问候后问「景福宫有什么值得看的？」。导游说话时插话「只讲一个景点」，它会停下来回答新的问题。
+1. 打开首尔导游，选择「开始聊天」，允许麦克风权限。听到中文问候后问「景福宫有什么值得看的？」。导游说话时插话「只讲一个景点」，它会停下来，改为只讲一个景点。
 2. 选择「字幕」，滑动查看历史对话，单击返回实时字幕。
-3. 对准韩文菜单，选择「拍照」并允许相机权限。看到「照片已收到，请提问」后，问「第一道菜是什么，多少钱？」。
+3. 对准韩文菜单，选择「拍照」并允许相机权限。看到「照片已收到，请提问」后，问「第一道菜是什么，多少钱？」，对照菜单核对菜名和价格。
 4. 选择「结束」挂断，双击退出。
 
 如需体验[步行导航演示](#5-可选步行导航)，在 `shengwang/server/.env` 中填写 `VOICE_TOOLS_PUBLIC_URL`（后端的公网 HTTPS 地址），在 `shengwang/agent/configuration.local.js` 中设置 `directions: true`，然后重启后端并重新打包同步。问「怎么走到德寿宫？」。演示从光化门广场出发模拟行走，不跟踪实际位置。
