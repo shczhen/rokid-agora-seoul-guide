@@ -4,7 +4,7 @@
 
 ![Seoul Guide 封面：南山塔](docs/images/cover/cover.jpg)
 
-> 使用声网和 Rokid 国内账号？请参阅[首尔中文导游接入指南](shengwang/README.md)。
+> 使用声网和 Rokid 国内账号？请直接看[国内版：使用声网和 Rokid 国内账号](#国内版使用声网和-rokid-国内账号)。国内版用普通话对话。
 
 在 Rokid Glasses 上构建一个首尔语音向导。佩戴者用英语和向导对话，并且可以随时打断它。镜片上显示实时字幕。佩戴者可以拍下路牌或菜单，然后针对照片提问。
 
@@ -175,6 +175,80 @@ flowchart LR
 | 同样的数据，但不受公共服务的限流 | 自己部署 Nominatim 和 Valhalla，并为镜片地图提供自己的矢量瓦片。 |
 
 镜片上的地图绘制的是矢量瓦片。只提供图片瓦片的服务可以用来算路线，但不能用来显示地图。
+
+## 国内版：使用声网和 Rokid 国内账号
+
+用声网中国区项目和 Rokid 国内账号，在眼镜上用普通话提问、看实时字幕、拍照读韩文菜单，也可以请导游替你说一句韩语。国内版和上面的国际版是同一个应用和同一个后端，区别如下。
+
+|                          | 国际版                                   | 国内版                                   |
+| ------------------------ | ---------------------------------------- | ---------------------------------------- |
+| 对话语言和镜片文字       | 英语                                     | 普通话，简体中文                         |
+| 实时互动项目             | Agora 国际站                             | 声网中国区                               |
+| 语音识别                 | Deepgram                                 | 声网凤鸣                                 |
+| 问答和看图               | OpenAI GPT-4o mini                       | MiniMax M3                               |
+| 语音合成                 | MiniMax Speech 2.6 Turbo                 | MiniMax Speech 2.8 Turbo                 |
+| Rokid 账号和 AIUI Studio | [国际站](https://aiui-global.rokid.com/) | [国内站](https://aiui.rokid.com/)        |
+| 手机应用                 | Hi Rokid                                 | Rokid AI                                 |
+| 后端配置文件             | `examples/server/.env`                   | `shengwang/server/.env`                  |
+| 眼镜应用配置文件         | `examples/agent/configuration.local.js`  | `shengwang/agent/configuration.local.js` |
+| 打包命令                 | `npm run example:pack`                   | `npm run example:pack:cn`                |
+
+通话、实时字幕和拍照提问已在 Rokid Glasses 上用声网项目和 Rokid 国内账号验证。步行导航没有在国内版的眼镜上验证。
+
+### 准备账号与配置
+
+准备 Node.js 22.12 或更高版本、[Agora CLI](https://github.com/AgoraIO/cli)、支持对话式 AI 和实时消息的声网项目，以及具备模型和语音调用权限的 [MiniMax 国内平台](https://platform.minimax.cn/) API Key。声网项目还需要开通双向 WHIP。眼镜和后端电脑需要能互相访问，例如连接同一个 Wi-Fi。
+
+以下命令都在仓库根目录执行。首次使用时创建两份本地配置。
+
+```sh
+npm ci
+cp shengwang/server/.env.example shengwang/server/.env
+cp examples/agent/configuration.js shengwang/agent/configuration.local.js
+agora login --region cn
+agora project list
+agora project use <项目名称>
+agora project doctor
+```
+
+编辑 `shengwang/server/.env`。
+
+- 将所选声网项目的 App ID 和证书分别填入 `AGORA_APP_ID` 和 `AGORA_APP_CERTIFICATE`。保留模板中的 `AGORA_AGENT_PROFILE=shengwang`、CN 区域、API 域名和 WHIP 地址。
+- 填写 `MINIMAX_LLM_API_KEY` 和 `MINIMAX_TTS_API_KEY`。如果同一个密钥有两项权限，可以复用。只在账号需要时填写 `MINIMAX_GROUP_ID`。
+- 运行 `openssl rand -hex 24`，将结果设为 `BACKEND_API_TOKEN`。
+
+编辑 `shengwang/agent/configuration.local.js`。将 `backendURL` 设为眼镜可访问的地址，例如 `http://192.168.1.20:8787`。在 `authorization()` 中保留 `Bearer ` 前缀，后面填同一个后端令牌。
+
+> 项目证书和模型密钥只保存在后端。打包出的 AIX 里有后端令牌，局域网 HTTP 和共享令牌只用于自己调试，不要公开已配置的 AIX。
+
+### 启动并同步
+
+在一个终端启动后端并保持运行。
+
+```sh
+node --env-file=shengwang/server/.env examples/server/main.js
+```
+
+另开一个终端打包，得到 `seoul-cn-<时间>.aix`。
+
+```sh
+npm run example:pack:cn
+```
+
+用国内账号登录 [Rokid AIUI Studio](https://aiui.rokid.com/)，创建「首尔导游」，上传 AIX 并构建测试版。手机上的 Rokid AI 用同一个账号配对眼镜并同步应用。
+
+> 保留 `shengwang/agent/.aix/agent-id`。有了它，之后每次打包更新的都是同一个应用。
+
+上传和同步的细节和国际版相同，遇到问题时参考[第 2 步](#2-打包并同步眼镜应用)里的提示。
+
+### 试用
+
+1. 打开首尔导游，选择「开始聊天」，允许麦克风权限。听到中文问候后问「景福宫有什么值得看的？」。导游说话时插话「只讲一个景点」，它会停下来回答新的问题。
+2. 选择「字幕」，滑动查看历史对话，单击返回实时字幕。
+3. 对准韩文菜单，选择「拍照」并允许相机权限。看到「照片已收到，请提问」后，问「第一道菜是什么，多少钱？」。
+4. 选择「结束」挂断，双击退出。
+
+如需体验[步行导航演示](#5-可选步行导航)，在 `shengwang/server/.env` 中填写 `VOICE_TOOLS_PUBLIC_URL`（后端的公网 HTTPS 地址），在 `shengwang/agent/configuration.local.js` 中设置 `directions: true`，然后重启后端并重新打包同步。问「怎么走到德寿宫？」。演示从光化门广场出发模拟行走，不跟踪实际位置。
 
 ## 改成你自己的
 
