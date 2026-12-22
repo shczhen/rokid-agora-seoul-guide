@@ -22,7 +22,7 @@ agora project doctor
 
 编辑 `shengwang/server/.env`。
 
-- 将所选声网项目的 App ID 和证书分别填入 `AGORA_APP_ID` 和 `AGORA_APP_CERTIFICATE`。保留模板中的 CN 区域、API 域名和 WHIP 地址。
+- 将所选声网项目的 App ID 和证书分别填入 `AGORA_APP_ID` 和 `AGORA_APP_CERTIFICATE`。保留模板中的 `AGORA_AGENT_PROFILE=shengwang`、CN 区域、API 域名和 WHIP 地址。
 - 填写 `MINIMAX_LLM_API_KEY` 和 `MINIMAX_TTS_API_KEY`。如同一密钥有两项权限，可以复用。仅在账号需要时填写 `MINIMAX_GROUP_ID`。
 - 运行 `openssl rand -hex 24`，将结果设为 `BACKEND_API_TOKEN`。
 
@@ -33,13 +33,13 @@ agora project doctor
 在一个终端启动后端并保持运行。
 
 ```sh
-node --env-file=shengwang/server/.env shengwang/server/main.js
+node --env-file=shengwang/server/.env examples/server/main.js
 ```
 
 另开终端打包。每次生成唯一的 `seoul-cn-*.aix` 文件。保留 `shengwang/agent/.aix/agent-id` 以更新同一个应用。
 
 ```sh
-node shengwang/pack.js
+npm run example:pack:cn
 ```
 
 用国内账号登录 [Rokid AIUI Studio](https://aiui.rokid.com/)，创建「首尔导游」，上传 AIX 并构建测试版。手机上的 Rokid AI 用同一个账号配对眼镜并同步应用。
@@ -57,5 +57,4 @@ node shengwang/pack.js
 
 ```sh
 npm run check
-node --test shengwang/tests/*.test.js
 ```

@@ -409,43 +409,40 @@
       if (this.photoController || !this.data.canControl || !this.sessionId) return;
       // Photos travel over the live text connection.
       if (this.voice.getTranscriptState().status !== 'connected')
-        return this.showNotice('Photos unavailable right now. Try again.');
+        return this.showNotice(copy.photo.unavailable);
       const sessionId = this.sessionId;
       const controller = new AbortController();
       const { signal } = controller;
       this.photoController = controller;
       this.noticeUntil = 0;
-      this.apply({ photoBusy: true, cameraOpen: true, notice: 'Taking photo…' });
+      this.apply({ photoBusy: true, cameraOpen: true, notice: copy.photo.taking });
       this.photoTimer = setTimeout(() => {
         if (this.photoController !== controller) return;
         this.cancelPhoto();
-        this.showNotice('Photo timed out. Try again.');
+        this.showNotice(copy.photo.timedOut);
       }, 45000);
       const interrupted = () => this.pageHidden || !this.data.canControl || this.sessionId !== sessionId;
       let sending = false;
       try {
         if (!await waitForCamera(signal) || signal.aborted) return;
-        if (this.unloaded || interrupted()) return this.showNotice('Photo cancelled.');
+        if (this.unloaded || interrupted()) return this.showNotice(copy.photo.cancelled);
         const photo = await captureInkPhoto(wx, signal);
         if (signal.aborted) return;
         // Shrink on the glasses: one Signaling message holds 32 KiB.
         const image = await encodeForSignaling(photo);
         if (signal.aborted) return;
-        if (interrupted()) return this.showNotice('Photo cancelled.');
+        if (interrupted()) return this.showNotice(copy.photo.cancelled);
         sending = true;
-        this.apply({ cameraOpen: false, notice: 'Sending photo…' });
+        this.apply({ cameraOpen: false, notice: copy.photo.sending });
         await this.voice.sendImage(image);
-        if (!signal.aborted) this.showNotice('Photo received. Ask your question.');
+        if (!signal.aborted) this.showNotice(copy.photo.received);
       } catch (error) {
         if (signal.aborted) return;
         const denied = error?.name === 'NotAllowedError' || error?.name === 'SecurityError';
         this.showNotice(
-          error?.code === 'PHOTO_DARK' ? 'Photo is too dark. Try again.'
-            : denied ? 'Allow camera access and try again.'
-            : sending ? 'Could not send photo. Try again.'
-            // photo.js words its own failures for the lens.
-            : /^(Photo|Unsupported|Rokid|Photos) /.test(error?.message) ? error.message
-            : 'Could not take photo. Try again.',
+          denied ? copy.cameraDenied
+            : sending ? copy.photo.sendFailed
+            : copy.photo.errors[error?.code] ?? copy.photo.captureFailed,
         );
       } finally {
         if (this.photoController === controller) {
@@ -473,7 +470,7 @@
       const watchdog = () => {
         stopTimeout(this.viewTimer);
         this.viewTimer = setTimeout(() => {
-          if (!signal.aborted) this.stopLiveView('Live view timed out. Try again.');
+          if (!signal.aborted) this.stopLiveView(copy.live.timedOut);
         }, 18000);
       };
       watchdog();
@@ -489,7 +486,7 @@
       }).catch((error) => {
         if (signal.aborted) return;
         const denied = error?.name === 'NotAllowedError' || error?.name === 'SecurityError';
-        this.stopLiveView(denied ? 'Allow camera access and try again.' : 'Live view failed. Try again.');
+        this.stopLiveView(denied ? copy.cameraDenied : copy.live.failed);
       });
     },
     stopLiveView(message) {
@@ -507,7 +504,7 @@
       const current = () => this.sessionId === view.sessionId && this.viewEpoch === view.epoch;
       const clearView = () => this.backend.updateView({ sessionId: view.sessionId, epoch: view.epoch, sequence: 0 });
       void clearView().catch(() => current() && clearView()).catch(() => {
-        if (!this.unloaded && !this.pageHidden && current()) this.showNotice('Camera off. Service unreachable.');
+        if (!this.unloaded && !this.pageHidden && current()) this.showNotice(copy.live.unreachable);
       });
     },
 
@@ -548,7 +545,7 @@
   };
 </script>
 <page>
-  <view ink:if="{{closing}}" class="screen closing-screen"><text class="prompt">Closing…</text></view>
+  <view ink:if="{{closing}}" class="screen closing-screen"><text class="prompt">{{copy.closing}}</text></view>
   <view ink:else class="screen" bindtap="activate">
     <!-- Walking directions take the whole lens above the controls. -->
     <view ink:if="{{routeShown && canControl && !readingCaptions && !cameraOpen}}" class="nav">
@@ -590,12 +587,12 @@
     </view>
     <view ink:else class="header">
       <text ink:if="{{!cameraOpen && active && notice}}" class="state">{{notice}}</text>
-      <text ink:else class="speaker">{{!cameraOpen && captionPage && captionSpeaker === 'user' && (canControl || reviewAfterCall) ? 'You' : copy.name}}</text>
+      <text ink:else class="speaker">{{!cameraOpen && captionPage && captionSpeaker === 'user' && (canControl || reviewAfterCall) ? copy.you : copy.name}}</text>
       <view ink:if="{{viewState !== 'off'}}" class="view-status">
         <camera ink:if="{{viewPreview}}" class="view-preview"></camera>
-        <text class="state">{{viewState === 'on' ? 'Live view on' : 'Opening camera…'}}</text>
+        <text class="state">{{viewState === 'on' ? copy.live.on : copy.live.opening}}</text>
       </view>
-      <text ink:elif="{{swipeHint && !notice}}" class="hint">Swipe to select</text>
+      <text ink:elif="{{swipeHint && !notice}}" class="hint">{{copy.swipeToSelect}}</text>
       <view class="agent-state">
         <image class="status-tower" src="/assets/namsan-tower.svg" mode="aspectFit" />
         <text class="state">{{title}}</text>
@@ -607,14 +604,14 @@
       <view ink:elif="{{(canControl || reviewAfterCall) && captionPage}}" class="reader">
         <text ink:for="{{captionLines}}" class="caption-line">{{item}}</text>
       </view>
-      <text ink:elif="{{readingCaptions}}" class="prompt">Waiting for captions…</text>
+      <text ink:elif="{{readingCaptions}}" class="prompt">{{copy.waitingForCaptions}}</text>
       <text ink:elif="{{canControl && captionsFailed}}" class="prompt">{{copy.captionsFailed}}</text>
       <text ink:else class="prompt">{{hint}}</text>
     </view>
 
     <!-- One row of controls. presentControls() decides which ones exist. -->
     <view class="controls">
-      <text ink:if="{{cameraOpen}}">Taking photo…</text>
+      <text ink:if="{{cameraOpen}}">{{copy.photo.taking}}</text>
       <view ink:else class="action-strip">
         <view ink:if="{{show.start}}" class="action" catchtap="selectStart">
           <text class="cursor">{{controlFocus === 'start' ? '>' : ''}}</text>
@@ -626,19 +623,19 @@
         </view>
         <view ink:if="{{show.photo}}" class="action" catchtap="selectPhoto">
           <text class="cursor">{{controlFocus === 'photo' ? '>' : ''}}</text>
-          <text class="action-label">{{viewState !== 'off' ? 'Camera off' : visionMode === 'live' ? 'Live view' : 'Take photo'}}</text>
+          <text class="action-label">{{viewState !== 'off' ? copy.live.stop : visionMode === 'live' ? copy.live.start : copy.photo.take}}</text>
         </view>
         <view ink:if="{{show.captions}}" class="action" catchtap="selectCaptions">
           <text class="cursor">{{controlFocus === 'captions' ? '>' : ''}}</text>
-          <text class="action-label">Captions</text>
+          <text class="action-label">{{copy.captions}}</text>
         </view>
         <view ink:if="{{show.back}}" class="action" catchtap="selectBack">
           <text class="cursor">&gt;</text>
-          <text class="action-label">{{active ? 'Back to live' : 'Back'}}</text>
+          <text class="action-label">{{active ? copy.backToLive : copy.back}}</text>
         </view>
         <view ink:if="{{show.route}}" class="action" catchtap="selectRoute">
           <text class="cursor">{{controlFocus === 'route' ? '>' : ''}}</text>
-          <text class="action-label">Stop route</text>
+          <text class="action-label">{{copy.route.stop}}</text>
         </view>
         <view ink:if="{{show.end}}" class="action" catchtap="selectEnd">
           <text class="cursor">{{controlFocus === 'end' ? '>' : ''}}</text>
@@ -646,10 +643,10 @@
         </view>
       </view>
       <view ink:if="{{readingCaptions}}" class="page-info">
-        <text class="hint">Swipe to read</text>
+        <text class="hint">{{copy.swipeToRead}}</text>
         <text ink:if="{{captionPage}}" class="page-number">{{captionPage}} / {{captionTotal}}</text>
       </view>
-      <text ink:if="{{!show.route}}" class="hint">Double-tap to exit</text>
+      <text ink:if="{{!show.route}}" class="hint">{{copy.exit}}</text>
     </view>
   </view>
 </page>

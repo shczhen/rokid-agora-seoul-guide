@@ -4,7 +4,8 @@
 
 ![Seoul Guide 封面：南山塔](docs/images/cover/cover.jpg)
 
-使用声网和 Rokid 国内账号？请参阅[首尔中文导游接入指南](shengwang/README.md)。<br>
+> 使用声网和 Rokid 国内账号？请参阅[首尔中文导游接入指南](shengwang/README.md)。
+
 在 Rokid Glasses 上构建一个首尔语音向导。佩戴者用英语和向导对话，并且可以随时打断它。镜片上显示实时字幕。佩戴者可以拍下路牌或菜单，然后针对照片提问。
 
 | 准备就绪                                                            | 收到照片                                                                                             | 向导回答                                                                           |
@@ -178,7 +179,7 @@ flowchart LR
 ## 改成你自己的
 
 - **问候语和角色。** 编辑 [seoul-guide-prompt.js](examples/server/seoul-guide-prompt.js)。重启后端并开始新通话，就能听到变化。
-- **模型和声音。** `seoul-guide` 和 `gemini-live` 两个配置定义在 [agora.js](examples/server/agora.js)。详见[后端配置](docs/backend.md)（英文）。
+- **模型和声音。** `seoul-guide`、`gemini-live` 和 `shengwang` 的配置定义在 [agora.js](examples/server/agora.js)。详见[后端配置](docs/backend.md)（英文）。
 - **眼镜界面。** 通话页面是 [index.ink](examples/agent/pages/call/index.ink)。修改后需要重新打包并同步应用。
 - **上行码率。** `configuration.local.js` 里的 `audioProfile` 限制麦克风码率。默认的 `low-bandwidth` 使用 24 kb/s。详见 [API 参考](docs/api.md)（英文）。
 

@@ -177,7 +177,7 @@ The lens map draws vector tiles. A provider that gives only image tiles can supp
 ## Make it yours
 
 - **Greeting and role.** Edit [seoul-guide-prompt.js](examples/server/seoul-guide-prompt.js). Restart the backend and start a new call to hear the change.
-- **Models and voice.** The two profiles, `seoul-guide` and `gemini-live`, are in [agora.js](examples/server/agora.js). See [Backend setup](docs/backend.md).
+- **Models and voice.** The `seoul-guide`, `gemini-live` and `shengwang` profiles are in [agora.js](examples/server/agora.js). See [Backend setup](docs/backend.md).
 - **Glasses interface.** The call page is [index.ink](examples/agent/pages/call/index.ink). Rebuild and sync the app after a change.
 - **Uplink bitrate.** `audioProfile` in `configuration.local.js` limits the microphone bitrate. The default `low-bandwidth` uses 24 kb/s. See the [API reference](docs/api.md).
 

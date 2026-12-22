@@ -47,11 +47,11 @@ The **Default** column shows what happens when you omit a variable.
 
 Check the area and audio endpoint against your Agora project.
 
-| Name                        | Default                                | What it does                                                                                     |
-| --------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `AGORA_AREA`                | `AP`                                   | Selects the Agora area. Choose `AP`, `CN`, `US` or `EU`.                                         |
-| `AGORA_WHIP_BASE_URL`       | `https://ap-webrtc-whip.ap.sd-rtn.com` | Sets the HTTPS origin for audio. In `CN` there is no default. Replace the template's AP address. |
-| `AGORA_AGENTS_API_BASE_URL` | Selected by area                       | Overrides the cloud agent API origin. The template sets `https://api.agora.io`.                  |
+| Name                        | Default                                | What it does                                                                              |
+| --------------------------- | -------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `AGORA_AREA`                | `AP`                                   | Choose `AP`, `CN`, `US` or `EU`. The `shengwang` profile defaults to and requires `CN`.   |
+| `AGORA_WHIP_BASE_URL`       | `https://ap-webrtc-whip.ap.sd-rtn.com` | Sets the audio origin. In `CN`, an explicit URL is required except for `shengwang`.       |
+| `AGORA_AGENTS_API_BASE_URL` | Selected by area                       | The Global template uses `https://api.agora.io`. Shengwang uses `https://api.sd-rtn.com`. |
 
 ### Agent profile
 
@@ -59,12 +59,15 @@ Keep `seoul-guide` for the [profile tested on the glasses](validation.md).
 It uses Deepgram Nova-3 for English speech recognition, GPT-4o mini for text and images,
 and MiniMax Speech 2.6 Turbo for speech output.
 
-| Name                  | Default                  | What it does                                                          |
-| --------------------- | ------------------------ | --------------------------------------------------------------------- |
-| `AGORA_AGENT_PROFILE` | `seoul-guide`            | Selects `seoul-guide` or `gemini-live`. Other values prevent startup. |
-| `GEMINI_API_KEY`      | Unset                    | Authenticates Google requests. Required only for `gemini-live`.       |
-| `GEMINI_LIVE_MODEL`   | `models/gemini-3.8-live` | Selects the Gemini Live voice model.                                  |
-| `GEMINI_VISION_MODEL` | `gemini-3.5-flash-lite`  | Selects the image model for Live view.                                |
+| Name                  | Default                  | What it does                                                                                                |
+| --------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| `AGORA_AGENT_PROFILE` | `seoul-guide`            | Selects `seoul-guide`, `gemini-live` or [`shengwang`](../shengwang/README.md) (Mandarin with Fengming ASR). |
+| `GEMINI_API_KEY`      | Unset                    | Authenticates Google requests. Required only for `gemini-live`.                                             |
+| `GEMINI_LIVE_MODEL`   | `models/gemini-3.8-live` | Selects the Gemini Live voice model.                                                                        |
+| `GEMINI_VISION_MODEL` | `gemini-3.5-flash-lite`  | Selects the image model for Live view.                                                                      |
+| `MINIMAX_LLM_API_KEY` | Unset                    | Required for `shengwang`. Authenticates MiniMax M3 requests.                                                |
+| `MINIMAX_TTS_API_KEY` | Unset                    | Required for `shengwang`. Authenticates MiniMax Speech 2.8 Turbo requests.                                  |
+| `MINIMAX_GROUP_ID`    | Unset                    | Set only if your MiniMax TTS account requires a group ID.                                                   |
 
 See the [Gemini Live guide](gemini-live.md) for setup. This profile has not been tested on the glasses.
 

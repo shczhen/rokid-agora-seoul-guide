@@ -3,9 +3,54 @@ import agoraToken from 'agora-token';
 import { isAgoraUid } from '../../src/agora.js';
 import { historySnapshot } from '../../src/transcripts.js';
 import { errorInfo } from './logging.js';
-import { guideInstructions, seoulGuideGreeting } from './seoul-guide-prompt.js';
+import {
+  guideInstructions,
+  seoulGuideGreeting,
+  shengwangGreeting,
+  shengwangInstructions,
+} from './seoul-guide-prompt.js';
 
 const { ConvoAITokenBuilder } = agoraToken;
+
+function shengwangModels(llmKey, ttsKey, groupId) {
+  if (!llmKey?.trim()) throw new TypeError('Set MINIMAX_LLM_API_KEY for the shengwang profile.');
+  if (!ttsKey?.trim()) throw new TypeError('Set MINIMAX_TTS_API_KEY for the shengwang profile.');
+  const group = groupId?.trim();
+  return {
+    asr: { language: 'zh-CN', vendor: 'fengming' },
+    greeting: shengwangGreeting,
+    instructions: shengwangInstructions,
+    llm: {
+      api_key: llmKey.trim(),
+      url: 'https://api.minimax.cn/v1/chat/completions',
+      params: { model: 'MiniMax-M3', thinking: { type: 'disabled' } },
+    },
+    tts: {
+      vendor: 'minimax',
+      params: {
+        model: 'speech-2.8-turbo',
+        key: ttsKey.trim(),
+        voice_setting: { voice_id: 'female-shaonv' },
+        audio_setting: { sample_rate: 16000 },
+        ...(group ? { group_id: group } : {}),
+      },
+    },
+  };
+}
+
+const seoulGuideModels = {
+  asr: {
+    vendor: 'deepgram',
+    language: 'en-US',
+    params: { language: 'en-US' },
+  },
+  greeting: seoulGuideGreeting,
+  instructions: (options) => guideInstructions('photo', options),
+  tts: {
+    vendor: 'minimax',
+    params: { voice_setting: { voice_id: 'English_captivating_female1' } },
+  },
+};
 
 /** Configure the cloud agent used by each voice session. */
 export function createAgoraAgentFactory({
@@ -14,14 +59,19 @@ export function createAgoraAgentFactory({
   profile = 'seoul-guide',
   geminiApiKey,
   geminiModel,
-  area = 'AP',
+  minimaxLlmApiKey,
+  minimaxTtsApiKey,
+  minimaxGroupId,
+  area = profile === 'shengwang' ? 'CN' : 'AP',
   enableInterruption,
   log = () => {},
 }) {
-  if (!['seoul-guide', 'gemini-live'].includes(profile))
-    throw new TypeError('Set AGORA_AGENT_PROFILE to seoul-guide or gemini-live.');
+  if (!['seoul-guide', 'gemini-live', 'shengwang'].includes(profile))
+    throw new TypeError('Set AGORA_AGENT_PROFILE to seoul-guide, gemini-live or shengwang.');
   if (profile === 'gemini-live' && !geminiApiKey?.trim())
     throw new TypeError('Set GEMINI_API_KEY for the gemini-live profile.');
+  if (profile === 'shengwang' && area !== 'CN')
+    throw new TypeError('Set AGORA_AREA to CN for the shengwang profile.');
   if (!['AP', 'CN', 'US', 'EU'].includes(area))
     throw new TypeError('Set AGORA_AREA to AP, CN, US or EU.');
   if (enableInterruption !== undefined && typeof enableInterruption !== 'boolean')
@@ -30,6 +80,10 @@ export function createAgoraAgentFactory({
     throw new TypeError(
       'gemini-4-live needs the Gemini 4 preview gateway. This recipe uses the Agora production adapter.',
     );
+  const models =
+    profile === 'shengwang'
+      ? shengwangModels(minimaxLlmApiKey, minimaxTtsApiKey, minimaxGroupId)
+      : seoulGuideModels;
   const gemini =
     profile === 'gemini-live'
       ? new GeminiLive({
@@ -60,28 +114,17 @@ export function createAgoraAgentFactory({
       };
     }
     return {
-      asr: {
-        vendor: 'deepgram',
-        language: 'en-US',
-        params: { language: 'en-US' },
-      },
+      asr: models.asr,
       llm: {
-        system_messages: [
-          {
-            role: 'system',
-            content: guideInstructions('photo', { directions }),
-          },
-        ],
+        ...models.llm,
+        system_messages: [{ role: 'system', content: models.instructions({ directions }) }],
         max_history: 15,
-        greeting_message: seoulGuideGreeting,
+        greeting_message: models.greeting,
         input_modalities: ['text', 'image'],
         style: 'openai',
         ...(tools.length ? { tools } : {}),
       },
-      tts: {
-        vendor: 'minimax',
-        params: { voice_setting: { voice_id: 'English_captivating_female1' } },
-      },
+      tts: models.tts,
     };
   }
 

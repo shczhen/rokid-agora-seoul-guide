@@ -8,7 +8,12 @@ import accessToken from 'agora-token/src/AccessToken2.js';
 import { createSessionService, participantUids } from '../examples/server/sessions.js';
 import { createVoiceHandler, bearerAuthorizer } from '../examples/server/http.js';
 import { createAgoraAgentFactory } from '../examples/server/agora.js';
-import { guideInstructions, seoulGuideGreeting } from '../examples/server/seoul-guide-prompt.js';
+import {
+  guideInstructions,
+  seoulGuideGreeting,
+  shengwangInstructions,
+  shengwangGreeting,
+} from '../examples/server/seoul-guide-prompt.js';
 import { createWhipToken } from '../examples/server/token.js';
 import { createHttpVoiceBackend, createAgoraVoiceSession } from '../src/index.js';
 import { deferred, fakeRuntime, tick } from './helpers.js';
@@ -436,13 +441,13 @@ test('an unknown agent profile fails at startup and lists the supported profiles
     encoding: 'utf8',
   });
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /Set AGORA_AGENT_PROFILE to seoul-guide or gemini-live/);
+  assert.match(result.stderr, /Set AGORA_AGENT_PROFILE to seoul-guide, gemini-live or shengwang/);
 });
 
-test('the China reference server requires an explicitly enabled WHIP origin', () => {
+test('the seoul-guide profile requires an explicitly enabled WHIP origin in CN', () => {
   const result = spawnSync(process.execPath, ['examples/server/main.js'], {
     cwd: new URL('../', import.meta.url),
-    env: { ...process.env, AGORA_AREA: 'CN', AGORA_WHIP_BASE_URL: '' },
+    env: { AGORA_AGENT_PROFILE: 'seoul-guide', AGORA_AREA: 'CN', AGORA_WHIP_BASE_URL: '' },
     encoding: 'utf8',
   });
   assert.notEqual(result.status, 0);
@@ -620,6 +625,92 @@ test('the default Seoul Guide profile starts and stops from the glasses client',
   assert.equal(join.properties.interruption.enable, true);
   await voice.stop();
   assert.equal(stopped, true);
+});
+
+test('the shengwang profile requires CN and both server-side keys', () => {
+  const options = { ...credentials, profile: 'shengwang' };
+  const keys = { minimaxLlmApiKey: 'fake-llm', minimaxTtsApiKey: 'fake-tts' };
+  assert.doesNotThrow(() => createAgoraAgentFactory({ ...options, ...keys }));
+  assert.throws(
+    () => createAgoraAgentFactory({ ...options, ...keys, area: 'AP' }),
+    /AGORA_AREA to CN/,
+  );
+  assert.throws(() => createAgoraAgentFactory(options), /MINIMAX_LLM_API_KEY/);
+  assert.throws(
+    () => createAgoraAgentFactory({ ...options, ...keys, minimaxTtsApiKey: ' ' }),
+    /MINIMAX_TTS_API_KEY/,
+  );
+});
+
+test('CN session uses string accounts, Chinese speech and image input without exposing keys', async (t) => {
+  const previous = process.env.AGORA_AGENTS_API_BASE_URL;
+  process.env.AGORA_AGENTS_API_BASE_URL = 'https://api.sd-rtn.com';
+  t.after(() => {
+    if (previous === undefined) delete process.env.AGORA_AGENTS_API_BASE_URL;
+    else process.env.AGORA_AGENTS_API_BASE_URL = previous;
+  });
+  let join,
+    stopped = false;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith('/join')) {
+      assert.match(path, /^\/cn\/api\//);
+      join = JSON.parse(options.body);
+      return Response.json({ agent_id: 'test-agent' });
+    }
+    if (path.endsWith('/leave')) stopped = true;
+    return Response.json({});
+  });
+  const profile = 'shengwang';
+  const createAgent = createAgoraAgentFactory({
+    ...credentials,
+    profile,
+    minimaxLlmApiKey: 'fake-llm',
+    minimaxTtsApiKey: 'fake-tts',
+    minimaxGroupId: '123',
+    enableInterruption: true,
+  });
+  const service = createSessionService({
+    ...credentials,
+    profile,
+    baseURL: 'https://ap-webrtc-whip.ap.sd-rtn.com',
+    createAgent,
+  });
+  t.after(() => service.close());
+  const session = service.createSession('test');
+  assert.equal(session.visionMode, undefined);
+  assert.doesNotMatch(JSON.stringify(session), /fake-llm|fake-tts/);
+  await service.startAgent(session.id, 'test');
+  const p = join.properties;
+  assert.equal(join.preset, undefined);
+  assert.equal(p.enable_string_uid, true);
+  assert.deepEqual(p.remote_rtc_uids, [session.whip.uid]);
+  assert.equal(p.advanced_features.enable_rtm, true);
+  assert.equal(p.interruption.enable, true);
+  assert.deepEqual(p.asr, { vendor: 'fengming', language: 'zh-CN' });
+  assert.match(p.llm.system_messages[0].content, /首尔/);
+  assert.deepEqual(p.llm, {
+    api_key: 'fake-llm',
+    url: 'https://api.minimax.cn/v1/chat/completions',
+    params: { model: 'MiniMax-M3', thinking: { type: 'disabled' } },
+    system_messages: [{ role: 'system', content: shengwangInstructions({ directions: false }) }],
+    max_history: 15,
+    greeting_message: shengwangGreeting,
+    input_modalities: ['text', 'image'],
+    style: 'openai',
+  });
+  assert.deepEqual(p.tts, {
+    vendor: 'minimax',
+    params: {
+      model: 'speech-2.8-turbo',
+      key: 'fake-tts',
+      voice_setting: { voice_id: 'female-shaonv' },
+      audio_setting: { sample_rate: 16000 },
+      group_id: '123',
+    },
+  });
+  await service.stopSession(session.id, 'test');
+  assert.ok(stopped);
 });
 
 test('Gemini Live sends the guide and both transcripts through the multimodal agent', async (t) => {

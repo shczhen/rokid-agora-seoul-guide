@@ -66,6 +66,7 @@ function turnOf(type) {
 export function createDirections({
   fetch: fetcher = globalThis.fetch,
   endpoints = DEFAULTS,
+  language = 'en-US',
   // Nominatim requires an identifying User-Agent.
   userAgent = 'rokid-agora-seoul-guide/1.1 (https://github.com/shczhen/rokid-agora-seoul-guide)',
   now = Date.now,
@@ -90,7 +91,7 @@ export function createDirections({
       q: name,
       format: 'jsonv2',
       limit: '1',
-      'accept-language': 'en',
+      'accept-language': language === 'en-US' ? 'en' : language,
       // Prefer places near the wearer, without excluding the rest.
       viewbox: [
         origin.longitude - 0.4,
@@ -142,7 +143,7 @@ export function createDirections({
             ],
             costing: 'pedestrian',
             units: 'kilometers',
-            directions_options: { language: 'en-US' },
+            directions_options: { language },
           }),
         }));
       } catch (error) {

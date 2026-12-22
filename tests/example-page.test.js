@@ -230,9 +230,9 @@ test('a photo that cannot be used tells the wearer why', async (t) => {
     return page.data.notice;
   };
   assert.equal(await shoot(), 'Photo is too dark. Try again.');
-  failure = new Error('Photos need a newer glasses system.');
+  failure = Object.assign(new Error('internal detail'), { code: 'SYSTEM_TOO_OLD' });
   assert.equal(await shoot(), 'Photos need a newer glasses system.');
-  failure = new Error('internal detail');
+  failure = new Error('Photo provider returned an internal detail.');
   assert.equal(await shoot(), 'Could not take photo. Try again.');
   // Photos travel over the live text connection. Without it the camera does not open.
   call.text = { status: 'disconnected' };

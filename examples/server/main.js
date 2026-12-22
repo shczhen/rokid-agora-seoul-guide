@@ -9,8 +9,9 @@ import { createDiagnosticLogger } from './logging.js';
 const log = createDiagnosticLogger();
 const appId = process.env.AGORA_APP_ID;
 const certificate = process.env.AGORA_APP_CERTIFICATE;
-const area = process.env.AGORA_AREA || 'AP';
 const profile = process.env.AGORA_AGENT_PROFILE ?? 'seoul-guide';
+const shengwang = profile === 'shengwang';
+const area = process.env.AGORA_AREA || (shengwang ? 'CN' : 'AP');
 const whipBaseURL =
   process.env.AGORA_WHIP_BASE_URL ||
   (area === 'CN' ? undefined : 'https://ap-webrtc-whip.ap.sd-rtn.com');
@@ -21,6 +22,9 @@ const createAgent = createAgoraAgentFactory({
   profile,
   geminiApiKey: process.env.GEMINI_API_KEY,
   geminiModel: process.env.GEMINI_LIVE_MODEL,
+  minimaxLlmApiKey: process.env.MINIMAX_LLM_API_KEY,
+  minimaxTtsApiKey: process.env.MINIMAX_TTS_API_KEY,
+  minimaxGroupId: process.env.MINIMAX_GROUP_ID,
   area,
   enableInterruption: true,
   log,
@@ -37,7 +41,7 @@ const service = createSessionService({
           model: process.env.GEMINI_VISION_MODEL,
         })
       : undefined,
-  directions: createDirections(),
+  directions: createDirections({ language: shengwang ? 'zh-CN' : 'en-US' }),
   baseURL: whipBaseURL,
   toolsPublicURL: process.env.VOICE_TOOLS_PUBLIC_URL,
   log,
