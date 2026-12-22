@@ -35,9 +35,18 @@ test('the native scanner path uses high quality and validates the WebP container
   for (const corrupt of [0, 4, 8, 12]) {
     data = new Uint8Array(valid);
     data[corrupt] ^= 42;
-    await assert.rejects(captureInkPhoto(wx, signal), /Unsupported photo format/);
+    await assert.rejects(captureInkPhoto(wx, signal), {
+      code: 'PHOTO_UNSUPPORTED',
+      message: 'Unsupported photo format.',
+    });
   }
   data = new Uint8Array(8 * 1024 * 1024 + 1);
-  await assert.rejects(captureInkPhoto(wx, signal), /too large/);
-  await assert.rejects(captureInkPhoto({ media: {} }, signal), /Rokid camera unavailable/);
+  await assert.rejects(captureInkPhoto(wx, signal), {
+    code: 'PHOTO_TOO_LARGE',
+    message: 'Photo too large. Try again.',
+  });
+  await assert.rejects(captureInkPhoto({ media: {} }, signal), {
+    code: 'CAMERA_UNAVAILABLE',
+    message: 'Rokid camera unavailable.',
+  });
 });

@@ -33,7 +33,8 @@
     "example:server": "node --env-file=examples/server/.env examples/server/main.js",
     "check": "npm run test && npm run typecheck && npm run format:check",
     "prepack": "node scripts/build-rtm.js",
-    "example:pack": "node scripts/pack-agent.js"
+    "example:pack": "node scripts/pack-agent.js",
+    "example:pack:cn": "node scripts/pack-agent.js --overlay shengwang/agent"
   },
   "devDependencies": {
     "@types/debug": "4.1.13",

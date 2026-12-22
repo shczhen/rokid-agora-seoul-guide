@@ -177,7 +177,7 @@ flowchart LR
 ## 나만의 가이드로 바꾸기
 
 - **인사말과 역할.** [seoul-guide-prompt.js](examples/server/seoul-guide-prompt.js)를 수정합니다. 백엔드를 다시 시작하고 새 통화를 시작하면 변경된 내용을 들을 수 있습니다.
-- **모델과 음성.** `seoul-guide`와 `gemini-live` 두 프로필은 [agora.js](examples/server/agora.js)에 정의되어 있습니다. [백엔드 설정](docs/backend.md)(영어)을 참고하세요.
+- **모델과 음성.** `seoul-guide`, `gemini-live`, `shengwang` 프로필은 [agora.js](examples/server/agora.js)에 정의되어 있습니다. [백엔드 설정](docs/backend.md)(영어)을 참고하세요.
 - **안경 화면.** 통화 페이지는 [index.ink](examples/agent/pages/call/index.ink)입니다. 수정한 뒤에는 앱을 다시 빌드하고 동기화하세요.
 - **업링크 비트레이트.** `configuration.local.js`의 `audioProfile`이 마이크 비트레이트를 제한합니다. 기본값 `low-bandwidth`는 24 kb/s를 사용합니다. [API 레퍼런스](docs/api.md)(영어)를 참고하세요.
 

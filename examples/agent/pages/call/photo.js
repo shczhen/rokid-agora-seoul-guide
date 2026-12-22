@@ -1,3 +1,9 @@
+import { copy } from './copy.js';
+
+function photoError(code) {
+  return Object.assign(new Error(copy.photo.errors[code]), { code });
+}
+
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
 
 // Chunk on Base64 triplet boundaries. Avoid spreading a full camera photo onto Ink's stack.
@@ -17,7 +23,7 @@ export function validatePhoto(bytes) {
 
 function checkPhoto(bytes) {
   if (!bytes.length) throw new Error('Camera returned an empty photo.');
-  if (bytes.length > MAX_PHOTO_BYTES) throw new Error('Photo too large. Try again.');
+  if (bytes.length > MAX_PHOTO_BYTES) throw photoError('PHOTO_TOO_LARGE');
   const jpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
   const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every(
     (value, i) => bytes[i] === value,
@@ -30,7 +36,7 @@ function checkPhoto(bytes) {
     ['VP8 ', 'VP8L', 'VP8X'].includes(tag(12)) &&
     new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(4, true) ===
       bytes.length - 8;
-  if (!jpeg && !png && !webp) throw new Error('Unsupported photo format.');
+  if (!jpeg && !png && !webp) throw photoError('PHOTO_UNSUPPORTED');
 }
 
 // One Signaling user message holds 32 KiB, so the base64 JPEG must stay under 31 KiB of text.
@@ -78,7 +84,7 @@ export async function encodeForSignaling({ bytes, mimeType }) {
     typeof Canvas !== 'function' ||
     typeof Canvas.prototype.convertToBlob !== 'function'
   )
-    throw new Error('Photos need a newer glasses system.');
+    throw photoError('SYSTEM_TOO_OLD');
   const bitmap = await createImageBitmap(new Blob([bytes], { type: mimeType }));
   try {
     let dark = false;
@@ -87,13 +93,13 @@ export async function encodeForSignaling({ bytes, mimeType }) {
     } catch {
       // A frame that cannot be measured is not known to be dark.
     }
-    if (dark) throw Object.assign(new Error('Photo is too dark.'), { code: 'PHOTO_DARK' });
+    if (dark) throw photoError('PHOTO_DARK');
     for (const [edge, quality] of SIGNALING_SIZES) {
       const blob = await draw(bitmap, edge).canvas.convertToBlob({ type: 'image/jpeg', quality });
       if (blob.type === 'image/jpeg' && blob.size <= SIGNALING_JPEG_BYTES)
         return encodePhoto(new Uint8Array(await blob.arrayBuffer()));
     }
-    throw new Error('Photo too large. Try again.');
+    throw photoError('PHOTO_TOO_LARGE');
   } finally {
     bitmap.close();
   }
@@ -101,11 +107,11 @@ export async function encodeForSignaling({ bytes, mimeType }) {
 
 // The page mounts the native camera preview before the wearer confirms the shutter.
 export async function captureInkPhoto(wx, signal) {
-  if (signal.aborted) throw new Error('Photo cancelled.');
+  if (signal.aborted) throw new Error(copy.photo.cancelled);
   const camera = wx.media?.createCameraContext?.();
-  if (!camera?.takePhoto) throw new Error('Rokid camera unavailable.');
+  if (!camera?.takePhoto) throw photoError('CAMERA_UNAVAILABLE');
   const photo = await camera.takePhoto({ quality: 'high', enableSystemPreview: false });
-  if (signal.aborted) throw new Error('Photo cancelled.');
+  if (signal.aborted) throw new Error(copy.photo.cancelled);
   const data = photo?.data;
   const bytes = ArrayBuffer.isView(data)
     ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)

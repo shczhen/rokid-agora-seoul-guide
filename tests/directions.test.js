@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { copy } from '../examples/agent/pages/call/copy.js';
+import { copy as chinese } from '../shengwang/agent/pages/call/copy.js';
 import { createDirections, decodeShape } from '../examples/server/directions.js';
 import {
   createNavigator,
@@ -76,6 +78,7 @@ function services(overrides = {}) {
   };
   const directions = createDirections({
     fetch,
+    language: overrides.language,
     endpoints: {
       search: 'https://search.test/search',
       routing: 'https://route.test/route',
@@ -109,7 +112,9 @@ test('a named place becomes a walking route that fits the lens map', async () =>
   assert.equal(search.target.searchParams.get('q'), 'Gyeongbokgung Palace');
   // The public search service requires an identifying User-Agent.
   assert.match(search.options.headers['User-Agent'], /seoul-guide/);
+  assert.equal(search.target.searchParams.get('accept-language'), 'en');
   assert.equal(JSON.parse(routing.options.body).costing, 'pedestrian');
+  assert.equal(JSON.parse(routing.options.body).directions_options.language, 'en-US');
 
   // The tile sheet is read once and reused.
   await directions.route({ origin, destination: 'Gyeongbokgung Palace' });
@@ -199,4 +204,33 @@ test('the route view and the spoken summary come from one route', async () => {
   let stopped = 0;
   assert.deepEqual(createStopRouteTool(() => stopped++).execute(), { stopped: true });
   assert.equal(stopped, 1);
+});
+
+test('the lens and walking distance use Simplified Chinese', async (t) => {
+  assert.equal(chinese.name, '首尔导游');
+  assert.equal(chinese.start, '开始聊天');
+  const { directions, requests } = services({
+    language: 'zh-CN',
+    places: [{ name: '景福宫', lat: '37.5797', lon: '126.9767' }],
+  });
+  const route = await directions.route({ origin, destination: 'Gyeongbokgung Palace' });
+  const search = requests.find((request) => request.target.hostname === 'search.test');
+  const routing = requests.find((request) => request.target.hostname === 'route.test');
+  assert.equal(search.target.searchParams.get('accept-language'), 'zh-CN');
+  assert.equal(JSON.parse(routing.options.body).directions_options.language, 'zh-CN');
+
+  // Use the same navigation code with the overlay's route labels.
+  const english = copy.route;
+  t.after(() => {
+    copy.route = english;
+  });
+  copy.route = chinese.route;
+  const distanceText = (distanceMeters) =>
+    presentRoute({ ...route, distanceMeters }).summary.distance;
+  assert.equal(distanceText(500), '500 米');
+  assert.equal(distanceText(2700), '2.7 公里');
+  const walk = createNavigator(route);
+  assert.equal(walk.at(213).turnText, '到达景福宫');
+  assert.equal(walk.at(walk.total).turnText, '已到达目的地');
+  assert.equal(presentProgress(walk.at(0)).navRemaining, '410 米 · 8 分钟');
 });

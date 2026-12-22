@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { copy } from '../examples/agent/pages/call/copy.js';
+import { copy as chinese } from '../shengwang/agent/pages/call/copy.js';
 import {
   changedFields,
   presentCall,
@@ -89,4 +90,12 @@ test('an unchanged state does not trigger another page update', () => {
     hint: copy.phases.speaking.hint,
     phase: 'speaking',
   });
+});
+
+test('the Mandarin lens copy has exactly the English keys and value types', () => {
+  function shape(value) {
+    if (typeof value !== 'object') return typeof value;
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, shape(item)]));
+  }
+  assert.deepEqual(shape(chinese), shape(copy));
 });

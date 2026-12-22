@@ -1,6 +1,8 @@
 // Walk a route: for a distance along it, the position, the next turn, and how far that is.
 // Pure geometry, so it runs the same on the glasses, in the simulator and in tests.
 
+import { copy } from './copy.js';
+
 const EARTH = 6371000;
 const radians = (degrees) => (degrees * Math.PI) / 180;
 
@@ -10,9 +12,9 @@ function distance([lat1, lon1], [lat2, lon2]) {
   return Math.sqrt(x * x + y * y) * EARTH;
 }
 
-export function distanceText(meters) {
-  if (meters < 1000) return `${Math.max(10, Math.round(meters / 10) * 10)} m`;
-  return `${(meters / 1000).toFixed(meters < 10_000 ? 1 : 0)} km`;
+function distanceText(meters) {
+  if (meters < 1000) return copy.route.meters(Math.max(10, Math.round(meters / 10) * 10));
+  return copy.route.kilometers((meters / 1000).toFixed(meters < 10_000 ? 1 : 0));
 }
 
 /** `route` is the backend's reply: points, steps with `turn` and `at`, distance and duration. */
@@ -31,7 +33,7 @@ export function createNavigator(route) {
       text: step.instruction.replace(/\.$/, ''),
       at: along[Math.min(Math.max(step.at, 0), along.length - 1)],
     }));
-  turns.push({ turn: 'arrive', text: 'Arrive at ' + route.destination.name, at: total });
+  turns.push({ turn: 'arrive', text: copy.route.arriveAt(route.destination.name), at: total });
 
   /** The coordinate at a distance along the route. */
   function positionAt(progress) {
@@ -57,7 +59,7 @@ export function createNavigator(route) {
       arrived,
       turn: arrived ? 'arrive' : next.turn,
       turnDistance: distanceText(Math.max(0, next.at - done)),
-      turnText: arrived ? 'You have arrived' : next.text,
+      turnText: arrived ? copy.route.arrived : next.text,
       remaining: distanceText(remaining),
       minutes: Math.max(1, Math.round((route.durationSeconds * (remaining / total)) / 60)),
       // 0 to 100, for the progress bar.
@@ -114,7 +116,7 @@ export function presentProgress(state) {
     navTurn: state.turn,
     navDistance: state.arrived ? '' : state.turnDistance,
     navText: state.turnText,
-    navRemaining: state.arrived ? '' : `${state.remaining} · ${state.minutes} min`,
+    navRemaining: state.arrived ? '' : copy.route.remaining(state.remaining, state.minutes),
     navPercent: state.percent,
     routeLatitude: Number(state.position.latitude.toFixed(5)),
     routeLongitude: Number(state.position.longitude.toFixed(5)),

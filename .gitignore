@@ -6,6 +6,7 @@ node_modules/
 coverage/
 examples/agent/lib/sdk/
 examples/agent/configuration.local.js
+shengwang/agent/configuration.local.js
 .DS_Store
 
 src/rtm-vendor.js
